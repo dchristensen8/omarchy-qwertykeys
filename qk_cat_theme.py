@@ -153,11 +153,37 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
         out[k] = hi
         out[k + 1] = lo
 
-    # 2. Mini-keyboard sprites (89 & 90): tint pastel blue/lavender case to theme accent/selection
-    for sidx in (89, 90):
-        if sidx >= count:
-            continue
-        off, sz, _, _, sw, sh = entries[sidx]
+    # 2a. Table / desk (sprite 89): darker gray on dark themes, light surface on
+    #     light themes, with the top edge rim accented to the active theme.
+    is_dark = theme["mode"] != "light"
+    if 89 < count:
+        off, sz, _, _, sw, sh = entries[89]
+        pstart = off + 4
+        table_fill = _lerp_rgb((36, 40, 44), dark_bg, 0.25) if is_dark else _lerp_rgb((238, 240, 244), bg, 0.20)
+        table_edge = _lerp_rgb(accent, fg, 0.15) if is_dark else _lerp_rgb(accent, dark_bg, 0.25)
+        for idx in range(sw * sh):
+            k = pstart + idx * 3
+            if out[k + 2] < 16:
+                continue
+            v = (out[k] << 8) | out[k + 1]
+            r = ((v >> 11) & 0x1F) * 255 // 31
+            g = ((v >> 5) & 0x3F) * 255 // 63
+            b = (v & 0x1F) * 255 // 31
+            mx, mn = max(r, g, b), min(r, g, b)
+            sat = (mx - mn) / (mx + 1.0)
+            if sat > 0.16:
+                # Top pink trim line -> theme accent rim
+                nr, ng, nb = table_edge
+            else:
+                # Table top surface -> darker gray on dark themes, light on light themes
+                nr, ng, nb = table_fill
+            hi, lo = _rgb_to_be565(nr, ng, nb)
+            out[k] = hi
+            out[k + 1] = lo
+
+    # 2b. Mini-keyboard (sprite 90): tint pastel blue/lavender case to theme accent/selection
+    if 90 < count:
+        off, sz, _, _, sw, sh = entries[90]
         pstart = off + 4
         for idx in range(sw * sh):
             k = pstart + idx * 3
@@ -172,7 +198,6 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
             mn = min(r, g, b)
             sat = (mx - mn) / (mx + 1.0)
             if sat > 0.14:
-                # Keyboard frame / side / keycap legends -> theme selection + accent
                 if lum > 0.72:
                     nr, ng, nb = _lerp_rgb(accent, fg, 0.35)
                 elif lum > 0.45:
@@ -180,7 +205,6 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
                 else:
                     nr, ng, nb = _lerp_rgb(dark_bg, sel, 0.75)
             else:
-                # White keycaps -> subtle theme foreground/dark-bg contrast
                 nr, ng, nb = _lerp_rgb(light_bg, fg, 0.15 + lum * 0.75)
             hi, lo = _rgb_to_be565(nr, ng, nb)
             out[k] = hi
@@ -188,7 +212,6 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
 
     # 3. Clock circle dial (sprite 87): dark high-contrast dial interior + glowing
     #    accent/cyan outer ring so the clock digits pop cleanly.
-    is_dark = theme["mode"] != "light"
     if 87 < count:
         off, sz, _, _, sw, sh = entries[87]
         pstart = off + 4
