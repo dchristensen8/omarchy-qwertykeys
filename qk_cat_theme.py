@@ -456,6 +456,9 @@ class QKLcdDevice:
         p_erase = bytearray(65)
         p_erase[1], p_erase[2], p_erase[6], p_erase[7], p_erase[9] = 0xAA, 29, 56, slot & 0xFF, blocks & 0xFF
         self.send_pkt(p_erase, timeout=20.0)
+        # 0x1D ACKs immediately while SPI NOR flash erases asynchronously (~300-450ms per 64KB block).
+        # Wait for the full erase to complete before streaming 0x1E write packets.
+        time.sleep(max(3.0, 0.45 * blocks))
 
         addr = 0
         total = len(igm_data)
@@ -474,6 +477,7 @@ class QKLcdDevice:
             self.send_pkt(p_wr, timeout=5.0)
             addr += ln
 
+        time.sleep(0.5)
         p_commit = bytearray(65)
         p_commit[1], p_commit[2] = 0xAA, 26
         self.send_pkt(p_commit, timeout=5.0)
