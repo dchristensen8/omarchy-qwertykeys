@@ -416,7 +416,21 @@ class QKLcdDevice:
     def __exit__(self, *_: Any) -> None:
         self.close()
 
-    def send_pkt(self, pkt65: bytes | bytearray, timeout: float = 10.0) -> list[int]:
+    def drain_in(self) -> int:
+        drained = 0
+        while True:
+            r, _, _ = select.select([self.fd], [], [], 0.0)
+            if not r:
+                break
+            try:
+                if not os.read(self.fd, 64):
+                    break
+                drained += 1
+            except OSError:
+                break
+        return drained
+
+    def send_pkt(self, pkt65: bytes | bytearray, timeout: float = 10.0, expect_cmd: int | None = None) -> list[int]:
         os.write(self.fd, bytes(pkt65))
         deadline = time.monotonic() + timeout
         while True:
@@ -427,8 +441,11 @@ class QKLcdDevice:
             if not r:
                 raise TimeoutError(f"LCD HID timeout for cmd 0x{pkt65[2]:02x}")
             resp = list(os.read(self.fd, 64))
-            if resp:
-                return resp
+            if not resp:
+                continue
+            if expect_cmd is not None and len(resp) >= 2 and resp[1] != expect_cmd:
+                continue
+            return resp
 
     def start_comm(self) -> None:
         p = bytearray(65)
@@ -507,49 +524,83 @@ class QKLcdDevice:
         # Disassembly of screen_app.bin (0x10035976 / 0x100359c6) confirms the
         # typing-cat IGM pack lives at 0xB20000 (slot 2, 3 MB):
         #   - 0xAA 0x18 (slot=2) erases the full 3 MB (0x300000) at 0xB20000
+        #     synchronously before sending its HID reply
         #   - 0xAA 0x19 (slot=2) writes 56-byte chunks to 0xB20000 + addr
+        #     (matches qkcfg.com writeLcd19PayloadFast OUT-only burst streaming)
+        self.drain_in()
         p_enter = bytearray(65)
         p_enter[1], p_enter[2], p_enter[6] = 0xAA, 27, 56
-        self.send_pkt(p_enter, timeout=3.0)
+        self.send_pkt(p_enter, timeout=3.0, expect_cmd=27)
 
+        t_erase0 = time.monotonic()
         blocks = max(1, math.ceil(len(igm_data) / 65536))
         p_erase = bytearray(65)
         p_erase[1], p_erase[2], p_erase[6], p_erase[7], p_erase[9] = 0xAA, 24, 56, 2, blocks & 0xFF
-        r_erase = self.send_pkt(p_erase, timeout=20.0)
+        r_erase = self.send_pkt(p_erase, timeout=30.0, expect_cmd=24)
+        erase_sec = time.monotonic() - t_erase0
         if len(r_erase) > 7 and r_erase[7] == 0x0F:
             raise RuntimeError(f"LCD 0x18 slot-2 erase rejected: {r_erase[:10]}")
-        # Wait for full 3 MB SPI NOR erase at 0xB20000 (~18-20s)
-        time.sleep(20.0)
+        # If firmware replied asynchronously (<1s), wait for 3 MB SPI erase to finish
+        if erase_sec < 1.0:
+            time.sleep(18.0)
 
+        t_wr0 = time.monotonic()
         addr = 0
         total = len(igm_data)
+        last_off = ((total - 1) // 56) * 56 if total > 0 else 0
         first_resp = None
         last_resp = None
+        p_wr = bytearray(65)
+        p_wr[1] = 0xAA
+        p_wr[2] = 25
+        p_wr[7] = 2
+        pkt_idx = 0
+
         for off in range(0, total, 56):
             chunk = igm_data[off : off + 56]
             ln = len(chunk)
-            p_wr = bytearray(65)
-            p_wr[1] = 0xAA
-            p_wr[2] = 25
             p_wr[3] = addr & 0xFF
             p_wr[4] = (addr >> 8) & 0xFF
             p_wr[5] = (addr >> 16) & 0xFF
             p_wr[6] = ln
-            p_wr[7] = 2
             p_wr[9 : 9 + ln] = chunk
-            resp = self.send_pkt(p_wr, timeout=20.0 if off == 0 else 5.0)
-            if len(resp) > 7 and resp[7] == 0x0F:
-                raise RuntimeError(f"LCD 0x19 slot-2 write rejected at addr 0x{addr:x}: {resp[:10]}")
-            if first_resp is None:
+            if ln < 56:
+                p_wr[9 + ln : 65] = bytes(56 - ln)
+
+            if off == 0:
+                resp = self.send_pkt(p_wr, timeout=20.0, expect_cmd=25)
+                if len(resp) > 7 and resp[7] == 0x0F:
+                    raise RuntimeError(f"LCD 0x19 slot-2 write rejected at addr 0x{addr:x}: {resp[:10]}")
                 first_resp = resp[:10]
-            last_resp = resp[:10]
+            elif off == last_off:
+                self.drain_in()
+                resp = self.send_pkt(p_wr, timeout=10.0, expect_cmd=25)
+                if len(resp) > 7 and resp[7] == 0x0F:
+                    raise RuntimeError(f"LCD 0x19 slot-2 write rejected at addr 0x{addr:x}: {resp[:10]}")
+                last_resp = resp[:10]
+            else:
+                os.write(self.fd, p_wr)
+                pkt_idx += 1
+                if (pkt_idx & 63) == 0:
+                    self.drain_in()
             addr += ln
+
+        write_sec = time.monotonic() - t_wr0
+        time.sleep(0.05)
+        self.drain_in()
 
         p_commit = bytearray(65)
         p_commit[1], p_commit[2] = 0xAA, 26
-        r_commit = self.send_pkt(p_commit, timeout=10.0)
+        r_commit = self.send_pkt(p_commit, timeout=10.0, expect_cmd=26)
         self.stop_comm()
-        return {"erase": r_erase[:10], "first_wr": first_resp, "last_wr": last_resp, "commit": r_commit[:10]}
+        return {
+            "erase": r_erase[:10],
+            "first_wr": first_resp,
+            "last_wr": last_resp,
+            "commit": r_commit[:10],
+            "erase_sec": round(erase_sec, 2),
+            "write_sec": round(write_sec, 2),
+        }
 
 
 def open_lcd_device(wait_sec: float = 8.0, safe_page0: bool = False) -> QKLcdDevice:
@@ -622,13 +673,20 @@ def main() -> int:
             with open_lcd_device(safe_page0=True) as lcd:
                 lcd.sync_time()
                 lcd.set_theme_colors(theme["accent"], theme["green"], theme["cyan"])
-                lcd.flash_typing_subject(themed_igm)
+                flash_info = lcd.flash_typing_subject(themed_igm)
             try:
                 kb_set_lcd_usb(False)
             except Exception:
                 pass
-            res = {"ok": True, "action": "sync-cat", "bytes": len(themed_igm), "theme": theme["path"]}
-            print(json.dumps(res) if json_mode else f"Synced tapping cat ({len(themed_igm)} bytes) + clock to Omarchy theme")
+            res = {
+                "ok": True,
+                "action": "sync-cat",
+                "bytes": len(themed_igm),
+                "erase_sec": flash_info["erase_sec"],
+                "write_sec": flash_info["write_sec"],
+                "theme": theme["path"],
+            }
+            print(json.dumps(res) if json_mode else f"Synced tapping cat ({len(themed_igm)} bytes, erase {flash_info['erase_sec']}s, write {flash_info['write_sec']}s) + clock to Omarchy theme")
             return 0
 
         raise ValueError(f"Unknown action: {action} (expected sync-cat | sync-clock | restore-stock)")
