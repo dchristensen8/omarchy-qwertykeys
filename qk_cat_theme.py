@@ -159,7 +159,7 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
     if 89 < count:
         off, sz, _, _, sw, sh = entries[89]
         pstart = off + 4
-        table_fill = _lerp_rgb((36, 40, 44), dark_bg, 0.25) if is_dark else _lerp_rgb((238, 240, 244), bg, 0.20)
+        table_fill = _lerp_rgb((72, 78, 86), bg, 0.15) if is_dark else _lerp_rgb((238, 240, 244), bg, 0.20)
         table_edge = _lerp_rgb(accent, fg, 0.15) if is_dark else _lerp_rgb(accent, dark_bg, 0.25)
         for idx in range(sw * sh):
             k = pstart + idx * 3
@@ -238,9 +238,9 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
     # 4. Cat body, head, ears, blush, eyes, paws (all remaining sprites):
     #    High-contrast theme-tinted bright fur so the cat pops clearly against
     #    dark backgrounds, with dark eyes/mouth and vivid accent ears/blush/outline.
-    fur_hi = _lerp_rgb(fg, accent, 0.18) if is_dark else _lerp_rgb(fg, bg, 0.08)
-    fur_lo = _lerp_rgb(sel, fg, 0.52) if is_dark else _lerp_rgb(sel, bg, 0.35)
-    outline_col = _lerp_rgb(accent, fg, 0.12) if is_dark else _lerp_rgb(accent, dark_bg, 0.35)
+    fur_hi = _lerp_rgb((255, 255, 255), accent, 0.07) if is_dark else _lerp_rgb((255, 255, 255), bg, 0.06)
+    fur_lo = _lerp_rgb((228, 232, 240), accent, 0.16) if is_dark else _lerp_rgb(sel, (255, 255, 255), 0.55)
+    outline_col = _lerp_rgb(accent, fg, 0.22) if is_dark else _lerp_rgb(accent, dark_bg, 0.35)
     eye_col = dark_bg if is_dark else dark_bg
 
     for sidx in range(1, count):
