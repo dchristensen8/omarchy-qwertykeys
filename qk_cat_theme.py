@@ -186,6 +186,77 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
             out[k] = hi
             out[k + 1] = lo
 
+    # 3. Clock circle dial (sprite 87): dark high-contrast dial interior + glowing
+    #    accent/cyan outer ring so the clock digits pop cleanly.
+    is_dark = theme["mode"] != "light"
+    if 87 < count:
+        off, sz, _, _, sw, sh = entries[87]
+        pstart = off + 4
+        for idx in range(sw * sh):
+            k = pstart + idx * 3
+            if out[k + 2] < 16:
+                continue
+            v = (out[k] << 8) | out[k + 1]
+            r = ((v >> 11) & 0x1F) * 255 // 31
+            g = ((v >> 5) & 0x3F) * 255 // 63
+            b = (v & 0x1F) * 255 // 31
+            mx, mn = max(r, g, b), min(r, g, b)
+            sat = (mx - mn) / (mx + 1.0)
+            if sat > 0.14 or mx < 235:
+                # Outer ring / rim -> glowing theme accent + cyan
+                nr, ng, nb = _lerp_rgb(accent, cyan, 0.35 if b >= r else 0.0)
+            else:
+                # Inner dial face -> deep theme dark background for crisp clock text
+                nr, ng, nb = _lerp_rgb(dark_bg, bg, 0.55) if is_dark else _lerp_rgb(bg, fg, 0.05)
+            hi, lo = _rgb_to_be565(nr, ng, nb)
+            out[k] = hi
+            out[k + 1] = lo
+
+    # 4. Cat body, head, ears, blush, eyes, paws (all remaining sprites):
+    #    Sleek theme-tinted fur, bright glowing accent outline/ears/blush,
+    #    and crisp high-contrast eyes.
+    fur_hi = _lerp_rgb(light_bg, sel, 0.72) if is_dark else _lerp_rgb(fg, bg, 0.12)
+    fur_lo = _lerp_rgb(dark_bg, light_bg, 0.75) if is_dark else _lerp_rgb(sel, bg, 0.4)
+    outline_col = _lerp_rgb(accent, fg, 0.22) if is_dark else _lerp_rgb(accent, dark_bg, 0.5)
+    eye_col = fg if is_dark else dark_bg
+
+    for sidx in range(1, count):
+        if sidx in (87, 89, 90):
+            continue
+        off, sz, _, _, sw, sh = entries[sidx]
+        pstart = off + 4
+        for idx in range(sw * sh):
+            k = pstart + idx * 3
+            if out[k + 2] < 16:
+                continue
+            v = (out[k] << 8) | out[k + 1]
+            r = ((v >> 11) & 0x1F) * 255 // 31
+            g = ((v >> 5) & 0x3F) * 255 // 63
+            b = (v & 0x1F) * 255 // 31
+            lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
+            mx = max(r, g, b)
+            mn = min(r, g, b)
+            sat = (mx - mn) / (mx + 1.0)
+
+            if lum < 0.42:
+                # Dark eyes / mouth / whiskers -> bright high-contrast foreground
+                nr, ng, nb = _lerp_rgb(eye_col, accent, 0.18)
+            elif sat > 0.14:
+                # Pink blush / inner ears / rose outlines vs cool blue/lavender shades
+                if r >= b:
+                    t = min(1.0, (sat - 0.10) * 3.2)
+                    nr, ng, nb = _lerp_rgb(fur_hi, outline_col, t)
+                else:
+                    t = min(1.0, (sat - 0.10) * 3.0)
+                    nr, ng, nb = _lerp_rgb(fur_hi, cyan, t)
+            else:
+                # Neutral white/cream fur & soft shading -> sleek theme fur gradient
+                t = max(0.0, min(1.0, (lum - 0.42) / 0.58))
+                nr, ng, nb = _lerp_rgb(fur_lo, fur_hi, t)
+            hi, lo = _rgb_to_be565(nr, ng, nb)
+            out[k] = hi
+            out[k + 1] = lo
+
     return bytes(out)
 
 
