@@ -398,7 +398,8 @@ def decode_state(name: str, info: dict[str, Any], raw: list[int], bat: dict[str,
         })
     else:
         state.update({
-            "matrix_on": raw[29] == 1,
+            # Dot-matrix light switch is active-low (0 = ON, 1 = OFF), matching backlight/logo/side
+            "matrix_on": raw[29] == 0,
             "matrix_mode": raw[30],
             "matrix_mode_name": MATRIX_MODES.get(raw[30], f"Mode {raw[30]}"),
             "matrix_brightness": round(raw[31] * 100 / m_max_b),
@@ -510,7 +511,7 @@ def apply_command(info: dict[str, Any], raw: list[int], args: list[str]) -> bool
 
     if cmd == "matrix" and not v1:
         if sub in ("on", "off"):
-            raw[29] = 1 if sub == "on" else 0
+            raw[29] = 0 if sub == "on" else 1
         elif sub == "mode":
             raw[30] = max(0, min(2, int(val)))
         elif sub == "brightness":
