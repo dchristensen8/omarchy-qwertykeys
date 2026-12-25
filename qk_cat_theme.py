@@ -236,12 +236,12 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
             out[k + 1] = lo
 
     # 4. Cat body, head, ears, blush, eyes, paws (all remaining sprites):
-    #    Sleek theme-tinted fur, bright glowing accent outline/ears/blush,
-    #    and crisp high-contrast eyes.
-    fur_hi = _lerp_rgb(light_bg, sel, 0.72) if is_dark else _lerp_rgb(fg, bg, 0.12)
-    fur_lo = _lerp_rgb(dark_bg, light_bg, 0.75) if is_dark else _lerp_rgb(sel, bg, 0.4)
-    outline_col = _lerp_rgb(accent, fg, 0.22) if is_dark else _lerp_rgb(accent, dark_bg, 0.5)
-    eye_col = fg if is_dark else dark_bg
+    #    High-contrast theme-tinted bright fur so the cat pops clearly against
+    #    dark backgrounds, with dark eyes/mouth and vivid accent ears/blush/outline.
+    fur_hi = _lerp_rgb(fg, accent, 0.18) if is_dark else _lerp_rgb(fg, bg, 0.08)
+    fur_lo = _lerp_rgb(sel, fg, 0.52) if is_dark else _lerp_rgb(sel, bg, 0.35)
+    outline_col = _lerp_rgb(accent, fg, 0.12) if is_dark else _lerp_rgb(accent, dark_bg, 0.35)
+    eye_col = dark_bg if is_dark else dark_bg
 
     for sidx in range(1, count):
         if sidx in (87, 89, 90):
@@ -262,18 +262,18 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
             sat = (mx - mn) / (mx + 1.0)
 
             if lum < 0.42:
-                # Dark eyes / mouth / whiskers -> bright high-contrast foreground
-                nr, ng, nb = _lerp_rgb(eye_col, accent, 0.18)
+                # Dark eyes / mouth / whiskers -> deep dark contrast on bright fur
+                nr, ng, nb = eye_col
             elif sat > 0.14:
                 # Pink blush / inner ears / rose outlines vs cool blue/lavender shades
                 if r >= b:
-                    t = min(1.0, (sat - 0.10) * 3.2)
+                    t = min(1.0, (sat - 0.10) * 3.0)
                     nr, ng, nb = _lerp_rgb(fur_hi, outline_col, t)
                 else:
-                    t = min(1.0, (sat - 0.10) * 3.0)
+                    t = min(1.0, (sat - 0.10) * 2.6)
                     nr, ng, nb = _lerp_rgb(fur_hi, cyan, t)
             else:
-                # Neutral white/cream fur & soft shading -> sleek theme fur gradient
+                # Neutral white/cream fur -> crisp theme-tinted bright fur
                 t = max(0.0, min(1.0, (lum - 0.42) / 0.58))
                 nr, ng, nb = _lerp_rgb(fur_lo, fur_hi, t)
             hi, lo = _rgb_to_be565(nr, ng, nb)
