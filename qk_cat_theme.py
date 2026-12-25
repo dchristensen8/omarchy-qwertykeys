@@ -100,8 +100,52 @@ def _rgb_to_be565(r: int, g: int, b: int) -> tuple[int, int]:
     return (v >> 8) & 0xFF, v & 0xFF
 
 
+def _set_sprite_px(buf: bytearray, off: int, w: int, h: int, x: int, y: int, rgb: tuple[int, int, int], alpha: int = 255) -> None:
+    if 0 <= x < w and 0 <= y < h:
+        k = off + 4 + (y * w + x) * 3
+        hi, lo = _rgb_to_be565(rgb[0], rgb[1], rgb[2])
+        buf[k] = hi
+        buf[k + 1] = lo
+        buf[k + 2] = alpha
+
+
+def _draw_shades_on_face(buf: bytearray, off: int, w: int, h: int, accent: tuple[int, int, int], cyan: tuple[int, int, int], dark_bg: tuple[int, int, int]) -> None:
+    """Draw sleek angled cyber-shades over the 60x40 face sprite (sprites 13..21)."""
+    lens_fill = _lerp_rgb((10, 14, 22), dark_bg, 0.35)
+    frame_col = _lerp_rgb(accent, (255, 255, 255), 0.15)
+    glint_col = _lerp_rgb(cyan, (255, 255, 255), 0.25)
+
+    # Two angled rectangular lenses covering the eyes completely
+    lenses = [
+        # (x0, x1, y_top_base, y_bot_base) — tilted slightly (+0.16 * dx) to match cat head
+        (2, 26, 5, 22),
+        (33, 57, 11, 28),
+    ]
+    for x0, x1, yt0, yb0 in lenses:
+        for px in range(x0, x1 + 1):
+            tilt = int(round((px - x0) * 0.17))
+            yt = yt0 + tilt
+            yb = yb0 + tilt
+            for py in range(yt, yb + 1):
+                is_border = px in (x0, x0 + 1, x1 - 1, x1) or py in (yt, yt + 1, yb - 1, yb)
+                col = frame_col if is_border else lens_fill
+                _set_sprite_px(buf, off, w, h, px, py, col, 255)
+        # Diagonal cyan glint slash inside each lens
+        for step in range(9):
+            gx = x0 + 6 + step // 2
+            gy = yt0 + 4 + step + int(round((gx - x0) * 0.17))
+            _set_sprite_px(buf, off, w, h, gx, gy, glint_col, 255)
+            _set_sprite_px(buf, off, w, h, gx + 1, gy, glint_col, 255)
+
+    # Bridge connecting left and right lenses
+    for px in range(26, 34):
+        by = 13 + int(round((px - 26) * 0.25))
+        _set_sprite_px(buf, off, w, h, px, by, frame_col, 255)
+        _set_sprite_px(buf, off, w, h, px, by + 1, frame_col, 255)
+
+
 def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
-    """Recolor stock IGM cat.bin sprites (BG + mini-keyboard) to match theme."""
+    """Recolor stock IGM cat.bin into a sleek, masculine Omarchy-themed cyber-cat."""
     magic, ver, count = struct.unpack_from("<4sII", stock_bytes, 0)
     if magic != b"IGM\x00":
         raise ValueError(f"Invalid IGM magic: {magic!r}")
@@ -114,53 +158,35 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
     light_bg = theme["light_bg"]
     accent = theme["accent"]
     cyan = theme["cyan"]
-    yellow = theme["yellow"]
-    magenta = theme["magenta"]
     fg = theme["fg"]
     sel = theme["selection"]
-
-    # 1. Sprite 0 (172x320 starry background): map pastel backdrop to theme gradient
-    #    and recolor stars/hearts to accent / yellow / cyan / magenta.
-    off0, sz0, _, _, w0, h0 = entries[0]
-    pix_start = off0 + 4
-    for idx in range(w0 * h0):
-        k = pix_start + idx * 3
-        v = (out[k] << 8) | out[k + 1]
-        r = ((v >> 11) & 0x1F) * 255 // 31
-        g = ((v >> 5) & 0x3F) * 255 // 63
-        b = (v & 0x1F) * 255 // 31
-        mx = max(r, g, b)
-        mn = min(r, g, b)
-        sat = (mx - mn) / (mx + 1.0)
-        if sat > 0.30 and mx > 175:
-            # Saturated decorative stars / hearts / diamonds
-            if r > 220 and g > 190 and b < 160:
-                nr, ng, nb = yellow
-            elif r > 210 and b > 140 and g < 185:
-                nr, ng, nb = magenta
-            elif b > r and g > 160:
-                nr, ng, nb = cyan
-            else:
-                nr, ng, nb = accent
-        else:
-            # Smooth backdrop gradient derived from original luminance
-            lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
-            if lum < 0.5:
-                nr, ng, nb = _lerp_rgb(dark_bg, bg, lum * 2.0)
-            else:
-                nr, ng, nb = _lerp_rgb(bg, _lerp_rgb(light_bg, accent, 0.14), (lum - 0.5) * 2.0)
-        hi, lo = _rgb_to_be565(nr, ng, nb)
-        out[k] = hi
-        out[k + 1] = lo
-
-    # 2a. Table / desk (sprite 89): darker gray on dark themes, light surface on
-    #     light themes, with the top edge rim accented to the active theme.
     is_dark = theme["mode"] != "light"
+
+    # 1. Sprite 0 (172x320 background): clean Omarchy cyber-grid backdrop (no hearts/stars)
+    off0, sz0, _, _, w0, h0 = entries[0]
+    grid_col = _lerp_rgb(bg, accent, 0.15) if is_dark else _lerp_rgb(bg, accent, 0.12)
+    for py in range(h0):
+        row_bg = _lerp_rgb(dark_bg, light_bg, (py / max(1, h0 - 1)) * 0.65) if is_dark else _lerp_rgb(bg, light_bg, (py / max(1, h0 - 1)) * 0.5)
+        is_grid_y = (py % 16 == 8)
+        for px in range(w0):
+            if 6 <= py <= 8 and 16 <= px <= 156:
+                nr, ng, nb = accent
+            elif is_grid_y or (px % 16 == 8):
+                nr, ng, nb = grid_col
+            else:
+                nr, ng, nb = row_bg
+            k = off0 + 4 + (py * w0 + px) * 3
+            hi, lo = _rgb_to_be565(nr, ng, nb)
+            out[k] = hi
+            out[k + 1] = lo
+
+    # 2a. Table / desk (sprite 89): matte dark charcoal-slate on dark themes,
+    #     clean light surface on light themes, with crisp theme-accent top rim.
     if 89 < count:
         off, sz, _, _, sw, sh = entries[89]
         pstart = off + 4
-        table_fill = _lerp_rgb((96, 102, 112), bg, 0.12) if is_dark else _lerp_rgb((238, 240, 244), bg, 0.20)
-        table_edge = _lerp_rgb(accent, fg, 0.15) if is_dark else _lerp_rgb(accent, dark_bg, 0.25)
+        table_fill = _lerp_rgb((66, 72, 82), dark_bg, 0.18) if is_dark else _lerp_rgb((238, 240, 244), bg, 0.20)
+        table_edge = _lerp_rgb(accent, cyan, 0.20) if is_dark else _lerp_rgb(accent, dark_bg, 0.25)
         for idx in range(sw * sh):
             k = pstart + idx * 3
             if out[k + 2] < 16:
@@ -171,47 +197,35 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
             b = (v & 0x1F) * 255 // 31
             mx, mn = max(r, g, b), min(r, g, b)
             sat = (mx - mn) / (mx + 1.0)
-            if sat > 0.16:
-                # Top pink trim line -> theme accent rim
-                nr, ng, nb = table_edge
-            else:
-                # Table top surface -> darker gray on dark themes, light on light themes
-                nr, ng, nb = table_fill
+            nr, ng, nb = table_edge if sat > 0.16 else table_fill
             hi, lo = _rgb_to_be565(nr, ng, nb)
             out[k] = hi
             out[k + 1] = lo
 
-    # 2b. Mini-keyboard (sprite 90): tint pastel blue/lavender case to theme accent/selection
+    # 2b. Mini-keyboard (sprite 90): sleek matte dark chassis + theme-accent case & bright keycaps
     if 90 < count:
         off, sz, _, _, sw, sh = entries[90]
         pstart = off + 4
         for idx in range(sw * sh):
             k = pstart + idx * 3
-            if out[k + 2] < 16:  # transparent
+            if out[k + 2] < 16:
                 continue
             v = (out[k] << 8) | out[k + 1]
             r = ((v >> 11) & 0x1F) * 255 // 31
             g = ((v >> 5) & 0x3F) * 255 // 63
             b = (v & 0x1F) * 255 // 31
             lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
-            mx = max(r, g, b)
-            mn = min(r, g, b)
+            mx, mn = max(r, g, b), min(r, g, b)
             sat = (mx - mn) / (mx + 1.0)
             if sat > 0.14:
-                if lum > 0.72:
-                    nr, ng, nb = _lerp_rgb(accent, fg, 0.35)
-                elif lum > 0.45:
-                    nr, ng, nb = _lerp_rgb(sel, accent, 0.55)
-                else:
-                    nr, ng, nb = _lerp_rgb(dark_bg, sel, 0.75)
+                nr, ng, nb = _lerp_rgb((28, 34, 46), accent, 0.58 if lum > 0.60 else 0.28)
             else:
-                nr, ng, nb = _lerp_rgb(light_bg, fg, 0.15 + lum * 0.75)
+                nr, ng, nb = _lerp_rgb((44, 52, 66), fg, 0.45 + lum * 0.48)
             hi, lo = _rgb_to_be565(nr, ng, nb)
             out[k] = hi
             out[k + 1] = lo
 
-    # 3. Clock circle dial (sprite 87): dark high-contrast dial interior + glowing
-    #    accent/cyan outer ring so the clock digits pop cleanly.
+    # 3. Clock circle dial (sprite 87): deep OLED dark dial + glowing accent/cyan double ring
     if 87 < count:
         off, sz, _, _, sw, sh = entries[87]
         pstart = off + 4
@@ -226,59 +240,58 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
             mx, mn = max(r, g, b), min(r, g, b)
             sat = (mx - mn) / (mx + 1.0)
             if sat > 0.14 or mx < 235:
-                # Outer ring / rim -> glowing theme accent + cyan
                 nr, ng, nb = _lerp_rgb(accent, cyan, 0.35 if b >= r else 0.0)
             else:
-                # Inner dial face -> deep theme dark background for crisp clock text
                 nr, ng, nb = _lerp_rgb(dark_bg, bg, 0.55) if is_dark else _lerp_rgb(bg, fg, 0.05)
             hi, lo = _rgb_to_be565(nr, ng, nb)
             out[k] = hi
             out[k + 1] = lo
 
-    # 4. Cat body, head, ears, blush, eyes, paws (all remaining sprites):
-    #    High-contrast theme-tinted bright fur so the cat pops clearly against
-    #    dark backgrounds, with dark eyes/mouth and vivid accent ears/blush/outline.
-    fur_hi = _lerp_rgb((255, 255, 255), accent, 0.07) if is_dark else _lerp_rgb((255, 255, 255), bg, 0.06)
-    fur_lo = _lerp_rgb((228, 232, 240), accent, 0.16) if is_dark else _lerp_rgb(sel, (255, 255, 255), 0.55)
-    outline_col = _lerp_rgb(accent, fg, 0.22) if is_dark else _lerp_rgb(accent, dark_bg, 0.35)
-    eye_col = dark_bg if is_dark else dark_bg
+    # 4. Cat body, paws, face & shades (all remaining sprites):
+    #    Cool steel-silver fur (high contrast on dark cyber-grid), blush cheeks
+    #    erased, crisp dark-steel + accent outlines, and sleek cyber-shades on face sprites.
+    fur_hi = _lerp_rgb((222, 228, 238), fg, 0.35) if is_dark else _lerp_rgb((236, 240, 246), bg, 0.08)
+    fur_lo = _lerp_rgb((156, 166, 182), sel, 0.25) if is_dark else _lerp_rgb((180, 188, 200), sel, 0.25)
+    outline_col = _lerp_rgb((36, 44, 58), accent, 0.55)
+    mouth_col = _lerp_rgb((22, 26, 36), dark_bg, 0.40)
 
     for sidx in range(1, count):
         if sidx in (87, 89, 90):
             continue
         off, sz, _, _, sw, sh = entries[sidx]
         pstart = off + 4
-        for idx in range(sw * sh):
-            k = pstart + idx * 3
-            if out[k + 2] < 16:
-                continue
-            v = (out[k] << 8) | out[k + 1]
-            r = ((v >> 11) & 0x1F) * 255 // 31
-            g = ((v >> 5) & 0x3F) * 255 // 63
-            b = (v & 0x1F) * 255 // 31
-            lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
-            mx = max(r, g, b)
-            mn = min(r, g, b)
-            sat = (mx - mn) / (mx + 1.0)
+        for py in range(sh):
+            for px in range(sw):
+                k = pstart + (py * sw + px) * 3
+                if out[k + 2] < 16:
+                    continue
+                v = (out[k] << 8) | out[k + 1]
+                r = ((v >> 11) & 0x1F) * 255 // 31
+                g = ((v >> 5) & 0x3F) * 255 // 63
+                b = (v & 0x1F) * 255 // 31
+                lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
+                mx, mn = max(r, g, b), min(r, g, b)
+                sat = (mx - mn) / (mx + 1.0)
 
-            if lum < 0.42:
-                # Dark eyes / mouth / whiskers -> deep dark contrast on bright fur
-                nr, ng, nb = eye_col
-            elif sat > 0.14:
-                # Pink blush / inner ears / rose outlines vs cool blue/lavender shades
-                if r >= b:
-                    t = min(1.0, (sat - 0.10) * 3.0)
-                    nr, ng, nb = _lerp_rgb(fur_hi, outline_col, t)
+                # Erase the cutesy pink blush ovals on the cat's head (sprite 84)
+                if sidx == 84 and (40 <= py <= 76) and ((20 <= px <= 58) or (80 <= px <= 124)) and sat > 0.12 and r > b:
+                    nr, ng, nb = fur_hi
+                elif 13 <= sidx <= 21:
+                    # Face/mouth sprite -> crisp dark charcoal
+                    nr, ng, nb = mouth_col
+                elif sat > 0.16:
+                    t = min(1.0, (sat - 0.12) * 3.0)
+                    nr, ng, nb = _lerp_rgb(fur_lo, outline_col, t)
                 else:
-                    t = min(1.0, (sat - 0.10) * 2.6)
-                    nr, ng, nb = _lerp_rgb(fur_hi, cyan, t)
-            else:
-                # Neutral white/cream fur -> crisp theme-tinted bright fur
-                t = max(0.0, min(1.0, (lum - 0.42) / 0.58))
-                nr, ng, nb = _lerp_rgb(fur_lo, fur_hi, t)
-            hi, lo = _rgb_to_be565(nr, ng, nb)
-            out[k] = hi
-            out[k + 1] = lo
+                    t = max(0.0, min(1.0, (lum - 0.45) / 0.55))
+                    nr, ng, nb = _lerp_rgb(fur_lo, fur_hi, t)
+                hi, lo = _rgb_to_be565(nr, ng, nb)
+                out[k] = hi
+                out[k + 1] = lo
+
+        # Overlay sleek angled cyber-shades onto all animated face sprites (13..21)
+        if 13 <= sidx <= 21:
+            _draw_shades_on_face(out, off, sw, sh, accent, cyan, dark_bg)
 
     return bytes(out)
 
@@ -508,11 +521,14 @@ class QKLcdDevice:
         return {"erase": r_erase[:10], "first_wr": first_resp, "last_wr": last_resp, "commit": r_commit[:10]}
 
 
-def open_lcd_device(wait_sec: float = 6.0) -> QKLcdDevice:
+def open_lcd_device(wait_sec: float = 8.0, safe_page0: bool = False) -> QKLcdDevice:
     rd_sig = bytes([0x06, 0xFF, 0x00, 0x09, 0x01])
+    if safe_page0:
+        kb_set_lcd_usb(True, safe_page0=True)
     path = find_hidraw(LCD_VENDOR_ID, LCD_PRODUCT_ID, rd_sig)
     if not path:
-        kb_set_lcd_usb(True)
+        if not safe_page0:
+            kb_set_lcd_usb(True)
         deadline = time.monotonic() + wait_sec
         while time.monotonic() < deadline:
             path = find_hidraw(LCD_VENDOR_ID, LCD_PRODUCT_ID, rd_sig)
@@ -550,8 +566,7 @@ def main() -> int:
         stock = open(STOCK_CAT_PATH, "rb").read()
 
         if action == "restore-stock":
-            kb_set_lcd_usb(True, safe_page0=True)
-            with open_lcd_device() as lcd:
+            with open_lcd_device(safe_page0=True) as lcd:
                 lcd.flash_typing_subject(stock)
                 if os.path.isfile(STOCK_LCD_CFG_PATH):
                     saved = json.load(open(STOCK_LCD_CFG_PATH, "r", encoding="utf-8"))
@@ -568,8 +583,7 @@ def main() -> int:
 
         if action == "sync-cat":
             themed_igm = recolor_cat_igm(stock, theme)
-            kb_set_lcd_usb(True, safe_page0=True)
-            with open_lcd_device() as lcd:
+            with open_lcd_device(safe_page0=True) as lcd:
                 lcd.sync_time()
                 lcd.set_theme_colors(theme["accent"], theme["green"], theme["cyan"])
                 lcd.flash_typing_subject(themed_igm)
