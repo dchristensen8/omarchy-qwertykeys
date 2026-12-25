@@ -313,7 +313,7 @@ def _kb_xfer(fd: int, cmd: int, payload: list[int] = ()) -> list[int]:
     return list(os.read(fd, 64)) if r else []
 
 
-def kb_set_lcd_usb(enable: bool) -> None:
+def kb_set_lcd_usb(enable: bool, safe_page0: bool = False) -> None:
     kb_path = find_hidraw(KB_VENDOR_ID, None, bytes([0x06, 0x60, 0xFF, 0x09, 0x61]))
     if not kb_path:
         raise RuntimeError("Qwertykeys keyboard (36b0) not connected over USB-C")
@@ -321,6 +321,19 @@ def kb_set_lcd_usb(enable: bool) -> None:
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         _kb_xfer(fd, 16, [0, 0, 0])
+        if safe_page0:
+            # Switch saved lcdScreenPage off page 2 before erasing slot 0 so an
+            # interrupted flash can never stall boot trying to load blank flash.
+            fn0 = _kb_xfer(fd, 20, [0, 0, 56])
+            fn1 = _kb_xfer(fd, 20, [56, 0, 20])
+            if len(fn0) >= 64 and len(fn1) >= 28 and fn0[7] == 85 and fn1[7] == 85:
+                raw = fn0[8:64] + fn1[8:28]
+                if raw[59] == 2:
+                    raw[59] = 0
+                    buf = raw + [0] * (128 - len(raw))
+                    for off in range(0, 128, 56):
+                        ln = min(56, 128 - off)
+                        _kb_xfer(fd, 21, [off & 0xFF, off >> 8, ln, 0, 0, 0, *buf[off : off + ln]])
         if enable:
             _kb_xfer(fd, 224, [0, 0, 0])
         else:
