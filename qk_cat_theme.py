@@ -459,55 +459,53 @@ class QKLcdDevice:
         work[29], work[30], work[31] = icon_rgb
         self.write_work_area(work)
 
-    def flash_typing_subject(self, igm_data: bytes, slots: tuple[int, ...] = (0, 1)) -> dict[str, Any]:
-        # Match qkcfg.com's tm() + tu() + ts() sequence:
-        # 0x1B enter -> for each slot: 0x1D erase + wait >=650ms/block + 0x1E write -> 0x1A commit + 0x11 stop
+    def flash_typing_subject(self, igm_data: bytes) -> dict[str, Any]:
+        # Disassembly of screen_app.bin (0x10035976 / 0x100359c6) confirms the
+        # typing-cat IGM pack lives at 0xB20000 (slot 2, 3 MB):
+        #   - 0xAA 0x18 (slot=2) erases the full 3 MB (0x300000) at 0xB20000
+        #   - 0xAA 0x19 (slot=2) writes 56-byte chunks to 0xB20000 + addr
         p_enter = bytearray(65)
         p_enter[1], p_enter[2], p_enter[6] = 0xAA, 27, 56
         self.send_pkt(p_enter, timeout=3.0)
 
         blocks = max(1, math.ceil(len(igm_data) / 65536))
-        acks: dict[str, Any] = {}
-        for slot in slots:
-            p_erase = bytearray(65)
-            p_erase[1], p_erase[2], p_erase[6], p_erase[7], p_erase[9] = 0xAA, 29, 56, slot & 0xFF, blocks & 0xFF
-            r_erase = self.send_pkt(p_erase, timeout=20.0)
-            if len(r_erase) > 7 and r_erase[7] == 0x0F:
-                raise RuntimeError(f"LCD 0x1D erase rejected (slot {slot}): {r_erase[:10]}")
-            # SPI NOR 64KB block erase takes ~650ms/block (matching qkcfg.com's aD formula)
-            time.sleep(max(3.0, 0.72 * blocks))
+        p_erase = bytearray(65)
+        p_erase[1], p_erase[2], p_erase[6], p_erase[7], p_erase[9] = 0xAA, 24, 56, 2, blocks & 0xFF
+        r_erase = self.send_pkt(p_erase, timeout=20.0)
+        if len(r_erase) > 7 and r_erase[7] == 0x0F:
+            raise RuntimeError(f"LCD 0x18 slot-2 erase rejected: {r_erase[:10]}")
+        # Wait for full 3 MB SPI NOR erase at 0xB20000 (~18-20s)
+        time.sleep(20.0)
 
-            addr = 0
-            total = len(igm_data)
-            first_resp = None
-            last_resp = None
-            for off in range(0, total, 56):
-                chunk = igm_data[off : off + 56]
-                ln = len(chunk)
-                p_wr = bytearray(65)
-                p_wr[1] = 0xAA
-                p_wr[2] = 30
-                p_wr[3] = addr & 0xFF
-                p_wr[4] = (addr >> 8) & 0xFF
-                p_wr[5] = (addr >> 16) & 0xFF
-                p_wr[6] = ln
-                p_wr[7] = slot & 0xFF
-                p_wr[9 : 9 + ln] = chunk
-                resp = self.send_pkt(p_wr, timeout=20.0 if off == 0 else 5.0)
-                if len(resp) > 7 and resp[7] == 0x0F:
-                    raise RuntimeError(f"LCD 0x1E write rejected at slot {slot} addr 0x{addr:x}: {resp[:10]}")
-                if first_resp is None:
-                    first_resp = resp[:10]
-                last_resp = resp[:10]
-                addr += ln
-            acks[f"slot{slot}"] = {"erase": r_erase[:10], "first_wr": first_resp, "last_wr": last_resp}
+        addr = 0
+        total = len(igm_data)
+        first_resp = None
+        last_resp = None
+        for off in range(0, total, 56):
+            chunk = igm_data[off : off + 56]
+            ln = len(chunk)
+            p_wr = bytearray(65)
+            p_wr[1] = 0xAA
+            p_wr[2] = 25
+            p_wr[3] = addr & 0xFF
+            p_wr[4] = (addr >> 8) & 0xFF
+            p_wr[5] = (addr >> 16) & 0xFF
+            p_wr[6] = ln
+            p_wr[7] = 2
+            p_wr[9 : 9 + ln] = chunk
+            resp = self.send_pkt(p_wr, timeout=20.0 if off == 0 else 5.0)
+            if len(resp) > 7 and resp[7] == 0x0F:
+                raise RuntimeError(f"LCD 0x19 slot-2 write rejected at addr 0x{addr:x}: {resp[:10]}")
+            if first_resp is None:
+                first_resp = resp[:10]
+            last_resp = resp[:10]
+            addr += ln
 
         p_commit = bytearray(65)
         p_commit[1], p_commit[2] = 0xAA, 26
         r_commit = self.send_pkt(p_commit, timeout=10.0)
         self.stop_comm()
-        acks["commit"] = r_commit[:10]
-        return acks
+        return {"erase": r_erase[:10], "first_wr": first_resp, "last_wr": last_resp, "commit": r_commit[:10]}
 
 
 def open_lcd_device(wait_sec: float = 6.0) -> QKLcdDevice:
@@ -552,8 +550,9 @@ def main() -> int:
         stock = open(STOCK_CAT_PATH, "rb").read()
 
         if action == "restore-stock":
+            kb_set_lcd_usb(True, safe_page0=True)
             with open_lcd_device() as lcd:
-                lcd.flash_typing_subject(stock, slots=(0, 1))
+                lcd.flash_typing_subject(stock)
                 if os.path.isfile(STOCK_LCD_CFG_PATH):
                     saved = json.load(open(STOCK_LCD_CFG_PATH, "r", encoding="utf-8"))
                     lcd.start_comm()
@@ -569,10 +568,11 @@ def main() -> int:
 
         if action == "sync-cat":
             themed_igm = recolor_cat_igm(stock, theme)
+            kb_set_lcd_usb(True, safe_page0=True)
             with open_lcd_device() as lcd:
                 lcd.sync_time()
                 lcd.set_theme_colors(theme["accent"], theme["green"], theme["cyan"])
-                lcd.flash_typing_subject(themed_igm, slots=(0, 1))
+                lcd.flash_typing_subject(themed_igm)
             try:
                 kb_set_lcd_usb(False)
             except Exception:
