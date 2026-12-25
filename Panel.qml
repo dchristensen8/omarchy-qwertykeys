@@ -20,6 +20,14 @@ Panel {
     return raw.indexOf("file://") === 0 ? decodeURIComponent(raw.slice(7)) : raw
   }
 
+  readonly property string lcdHelperPath: {
+    var raw = Qt.resolvedUrl("qk_cat_theme.py").toString()
+    return raw.indexOf("file://") === 0 ? decodeURIComponent(raw.slice(7)) : raw
+  }
+
+  property bool lcdBusy: false
+  property string lcdStatus: ""
+
   readonly property Item panelFlick: panel.loadedContent ? panel.loadedContent.panelFlick : null
   readonly property Item panelColumn: panel.loadedContent ? panel.loadedContent.panelColumn : null
   readonly property Item effectDropdown: panel.loadedContent ? panel.loadedContent.effectDropdown : null
@@ -254,6 +262,18 @@ Panel {
     runCtl(["light", "color", hex])
   }
 
+  function runLcdAction(action) {
+    if (lcdBusy) return
+    lcdBusy = true
+    if (action === "sync-cat") lcdStatus = strings.t("screen.busyCat")
+    else if (action === "sync-clock") lcdStatus = strings.t("screen.busyClock")
+    else lcdStatus = strings.t("screen.busyRestore")
+    lcdProc.outputBuffer = ""
+    lcdProc.pendingAction = action
+    lcdProc.command = ["python3", root.lcdHelperPath, "--json", action]
+    lcdProc.running = true
+  }
+
   // ---- Keyboard cursor -----------------------------------------------------
   property bool cursorActive: false
   property string cursorRow: "lightMode"
@@ -390,6 +410,33 @@ Panel {
     }
     onExited: {
       Store.finishExec(ctlProc.outputBuffer)
+    }
+  }
+
+  Process {
+    id: lcdProc
+    property string outputBuffer: ""
+    property string pendingAction: ""
+    stdout: SplitParser {
+      onRead: function(line) {
+        lcdProc.outputBuffer += line
+      }
+    }
+    onExited: {
+      root.lcdBusy = false
+      var trimmed = String(lcdProc.outputBuffer || "").trim()
+      try {
+        var res = JSON.parse(trimmed)
+        if (res && res.ok) {
+          if (lcdProc.pendingAction === "sync-cat") root.lcdStatus = strings.t("screen.doneCat")
+          else if (lcdProc.pendingAction === "sync-clock") root.lcdStatus = strings.t("screen.doneClock")
+          else root.lcdStatus = strings.t("screen.doneRestore")
+        } else {
+          root.lcdStatus = root.plainSafe(res && res.error ? res.error : "LCD action failed")
+        }
+      } catch (e) {
+        root.lcdStatus = "LCD action failed"
+      }
     }
   }
 
@@ -1037,6 +1084,71 @@ Panel {
                 value: root.sleepKeyFor(root.sleepSec)
                 options: root.sleepOptions
                 onPicked: function(v) { root.setNum("sleepSec", ["sleep"], Number(v)) }
+              }
+            }
+
+            // ---- LCD Screen & Tapping Cat ----------------------------------
+            Column {
+              visible: root.hasExtended
+              width: parent.width
+              spacing: Commons.Style.space(6)
+
+              PanelSeparator { foreground: root.foreground }
+
+              SectionTitle { text: strings.t("section.screen") }
+
+              Button {
+                x: root.rowInset
+                width: parent.width - root.rowInset * 2
+                text: strings.t("screen.syncCat")
+                enabled: !root.lcdBusy
+                bordered: true
+                foreground: root.foreground
+                background: root.background
+                accent: root.accent
+                fontFamily: root.fontFamily
+                onClicked: root.runLcdAction("sync-cat")
+              }
+
+              Row {
+                x: root.rowInset
+                width: parent.width - root.rowInset * 2
+                spacing: Commons.Style.spacing.sm
+
+                Button {
+                  width: Math.floor((parent.width - parent.spacing) / 2)
+                  text: strings.t("screen.syncClock")
+                  enabled: !root.lcdBusy
+                  bordered: true
+                  foreground: root.foreground
+                  background: root.background
+                  accent: root.accent
+                  fontFamily: root.fontFamily
+                  onClicked: root.runLcdAction("sync-clock")
+                }
+
+                Button {
+                  width: parent.width - Math.floor((parent.width - parent.spacing) / 2) - parent.spacing
+                  text: strings.t("screen.restoreCat")
+                  enabled: !root.lcdBusy
+                  bordered: true
+                  foreground: root.foreground
+                  background: root.background
+                  accent: root.accent
+                  fontFamily: root.fontFamily
+                  onClicked: root.runLcdAction("restore-stock")
+                }
+              }
+
+              Txt {
+                visible: root.lcdStatus !== ""
+                x: root.rowInset
+                width: parent.width - root.rowInset * 2
+                wrapMode: Text.WordWrap
+                elide: Text.ElideNone
+                text: root.lcdStatus
+                color: root.lcdBusy ? root.accent : root.dim
+                font.pixelSize: Commons.Style.font.caption
               }
             }
           }

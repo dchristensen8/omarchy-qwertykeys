@@ -49,5 +49,15 @@
   "sleep.never": "Never",
   "value.percent": "%1%",
   "value.speed": "%1 / 4",
-  "action.refresh": "Refresh"
+  "action.refresh": "Refresh",
+  "section.screen": "LCD Screen",
+  "screen.syncCat": "Sync Cat to Theme",
+  "screen.syncClock": "Sync Clock",
+  "screen.restoreCat": "Restore Stock",
+  "screen.busyCat": "Flashing themed cat (~30s)...",
+  "screen.busyClock": "Syncing LCD clock...",
+  "screen.busyRestore": "Restoring stock cat...",
+  "screen.doneCat": "Tapping cat synced to Omarchy theme",
+  "screen.doneClock": "LCD clock & colors synced",
+  "screen.doneRestore": "Stock tapping cat restored"
 }

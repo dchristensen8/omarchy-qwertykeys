@@ -11,6 +11,7 @@ Talks directly to the keyboard's vendor raw-HID interface (`Usage Page 0xFF60`, 
   - **Backlight RGB:** All 19 onboard effects, brightness, speed, rainbow cycle, 8 quick solid color swatches, and effect direction.
   - **Accent Lighting & Dot-Matrix:** Logo bar toggle/effect/brightness, side light toggle/effect/brightness, audio-reactive pickup bar toggle, and 5×5 dot-matrix mode (`Type`, `Meteor`, `Code`) & brightness.
   - **Keyboard & Performance Modes:** Win/Linux vs macOS layout, Win Lock, N-Key Rollover (NKRO), Snap Tap (SOCD), WASD ↔ Arrows swap, F-Row media mode, debounce (`1ms`–`8ms`), and sleep timeout.
+  - **LCD Screen & Theme-Synced Tapping Cat (QK100 Mk2 / QK75 AIR):** One-click **Sync Cat to Theme** recolors the stock tapping-cat sprites to match your active Omarchy `colors.toml` palette, plus **Sync Clock** (`0xAA 0x17` RTC + LCD colors) and **Restore Stock**.
 - **Keyboard-First Navigation:** Navigate with `j`/`k` or `Up`/`Down`, adjust sliders/segments with `h`/`l` or `Left`/`Right`, activate with `Enter`/`Space`, toggle RGB with `l`, refresh with `r`, switch panels with `Tab`, close with `Esc`.
 
 ## Supported Keyboards
@@ -49,6 +50,8 @@ Linux restricts `/dev/hidraw*` to root by default. Create `/etc/udev/rules.d/62-
 sudo tee /etc/udev/rules.d/62-qwertykeys.rules >/dev/null <<'EOF'
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="36b0", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="36b0", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1919", ATTRS{idProduct}=="1919", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1919", ATTR{idProduct}=="1919", MODE="0660", TAG+="uaccess"
 EOF
 sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=usb
 ```
