@@ -374,6 +374,10 @@ def kb_set_lcd_usb(enable: bool, safe_page0: bool = False) -> None:
                     for off in range(0, 128, 56):
                         ln = min(56, 128 - off)
                         _kb_xfer(fd, 21, [off & 0xFF, off >> 8, ln, 0, 0, 0, *buf[off : off + ln]])
+                    # Commit SET_FUNCINFO before issuing LIGHT_ON (224)
+                    _kb_xfer(fd, 17, [0, 0, 0])
+                    time.sleep(0.15)
+                    _kb_xfer(fd, 16, [0, 0, 0])
         if enable:
             _kb_xfer(fd, 224, [0, 0, 0])
         else:
