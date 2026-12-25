@@ -426,6 +426,10 @@ class QKLcdDevice:
         for i, b in enumerate(work56[:56]):
             p[9 + i] = b & 0xFF
         self.send_pkt(p, timeout=2.0)
+        # Commit 0x15 work area to SPI flash 0xFFF000 via 0xAA 0x16
+        p_commit = bytearray(65)
+        p_commit[1], p_commit[2], p_commit[6] = 0xAA, 22, 56
+        self.send_pkt(p_commit, timeout=3.0)
         self.stop_comm()
 
     def set_theme_colors(self, time_rgb: tuple[int, int, int], bat_rgb: tuple[int, int, int], icon_rgb: tuple[int, int, int]) -> None:
