@@ -110,38 +110,65 @@ def _set_sprite_px(buf: bytearray, off: int, w: int, h: int, x: int, y: int, rgb
 
 
 def _draw_shades_on_face(buf: bytearray, off: int, w: int, h: int, accent: tuple[int, int, int], cyan: tuple[int, int, int], dark_bg: tuple[int, int, int]) -> None:
-    """Draw sleek angled cyber-shades over the 60x40 face sprite (sprites 13..21)."""
-    lens_fill = _lerp_rgb((10, 14, 22), dark_bg, 0.35)
-    frame_col = _lerp_rgb(accent, (255, 255, 255), 0.15)
-    glint_col = _lerp_rgb(cyan, (255, 255, 255), 0.25)
+    """Draw bold, sharp wrap-around Wayfarer/cyberpunk shades over the 60x40 face sprite."""
+    frame_dark = _lerp_rgb((8, 10, 14), dark_bg, 0.35)
+    frame_edge = _lerp_rgb((36, 44, 56), accent, 0.45)
+    brow_glow = _lerp_rgb(accent, cyan, 0.25)
+    lens_top = _lerp_rgb((14, 18, 28), dark_bg, 0.35)
+    lens_bot = _lerp_rgb((24, 32, 48), accent, 0.16)
+    glint_bright = _lerp_rgb((220, 238, 255), cyan, 0.45)
+    glint_soft = _lerp_rgb(cyan, accent, 0.35)
 
-    # Two angled rectangular lenses covering the eyes completely
+    # Full-width bold browline bar across the top of both lenses (angled +0.16*x)
+    for px in range(0, w):
+        yt = 4 + int(round(px * 0.16))
+        for dy in range(4):
+            col = brow_glow if dy == 0 else frame_dark
+            _set_sprite_px(buf, off, w, h, px, yt + dy, col, 255)
+
+    # Bold tapered Wayfarer / wrap-around lenses (wider, sharper outer corners,
+    # slight inward taper at bottom for a strong masculine silhouette)
     lenses = [
-        # (x0, x1, y_top_base, y_bot_base) — tilted slightly (+0.16 * dx) to match cat head
-        (2, 26, 5, 22),
-        (33, 57, 11, 28),
+        # (x_left, x_right, depth)
+        (1, 27, 17),
+        (32, 58, 17),
     ]
-    for x0, x1, yt0, yb0 in lenses:
-        for px in range(x0, x1 + 1):
-            tilt = int(round((px - x0) * 0.17))
-            yt = yt0 + tilt
-            yb = yb0 + tilt
+    for lx0, lx1, depth in lenses:
+        lw = lx1 - lx0
+        for px in range(lx0, lx1 + 1):
+            yt = 7 + int(round(px * 0.16))
+            # Taper bottom edges slightly inward for sharp Wayfarer/aviator angle
+            rel = (px - lx0) / max(1, lw)
+            taper = 0
+            if rel < 0.18:
+                taper = int(round((0.18 - rel) * 22))
+            elif rel > 0.82:
+                taper = int(round((rel - 0.82) * 22))
+            yb = yt + depth - taper
             for py in range(yt, yb + 1):
-                is_border = px in (x0, x0 + 1, x1 - 1, x1) or py in (yt, yt + 1, yb - 1, yb)
-                col = frame_col if is_border else lens_fill
+                is_frame = (px <= lx0 + 1) or (px >= lx1 - 1) or (py >= yb - 1)
+                if is_frame:
+                    col = frame_edge if py == yb else frame_dark
+                else:
+                    # Smoked vertical gradient inside lens
+                    frac = (py - yt) / max(1, yb - yt)
+                    col = _lerp_rgb(lens_top, lens_bot, frac)
                 _set_sprite_px(buf, off, w, h, px, py, col, 255)
-        # Diagonal cyan glint slash inside each lens
-        for step in range(9):
-            gx = x0 + 6 + step // 2
-            gy = yt0 + 4 + step + int(round((gx - x0) * 0.17))
-            _set_sprite_px(buf, off, w, h, gx, gy, glint_col, 255)
-            _set_sprite_px(buf, off, w, h, gx + 1, gy, glint_col, 255)
 
-    # Bridge connecting left and right lenses
-    for px in range(26, 34):
-        by = 13 + int(round((px - 26) * 0.25))
-        _set_sprite_px(buf, off, w, h, px, by, frame_col, 255)
-        _set_sprite_px(buf, off, w, h, px, by + 1, frame_col, 255)
+        # Sharp dual diagonal metallic specular reflection slashes across each lens
+        for step in range(12):
+            for offset_x, thickness, gcol in ((5, 2, glint_bright), (10, 1, glint_soft)):
+                gx = lx0 + offset_x + int(step * 0.55)
+                gy = 9 + int(round(gx * 0.16)) + step
+                if gx < lx1 - 2 and gy < 7 + int(round(gx * 0.16)) + depth - 3:
+                    for t in range(thickness):
+                        _set_sprite_px(buf, off, w, h, gx + t, gy, gcol, 255)
+
+    # Thick matte nose bridge
+    for px in range(27, 33):
+        yt = 7 + int(round(px * 0.16))
+        for dy in range(4):
+            _set_sprite_px(buf, off, w, h, px, yt + dy, frame_dark, 255)
 
 
 def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
@@ -523,12 +550,15 @@ class QKLcdDevice:
 
 def open_lcd_device(wait_sec: float = 8.0, safe_page0: bool = False) -> QKLcdDevice:
     rd_sig = bytes([0x06, 0xFF, 0x00, 0x09, 0x01])
-    if safe_page0:
-        kb_set_lcd_usb(True, safe_page0=True)
     path = find_hidraw(LCD_VENDOR_ID, LCD_PRODUCT_ID, rd_sig)
     if not path:
-        if not safe_page0:
-            kb_set_lcd_usb(True)
+        # Cycle LCD USB off->on so stale LIGHT_ON state always re-enumerates cleanly
+        try:
+            kb_set_lcd_usb(False)
+            time.sleep(0.8)
+        except Exception:
+            pass
+        kb_set_lcd_usb(True, safe_page0=safe_page0)
         deadline = time.monotonic() + wait_sec
         while time.monotonic() < deadline:
             path = find_hidraw(LCD_VENDOR_ID, LCD_PRODUCT_ID, rd_sig)
@@ -536,6 +566,8 @@ def open_lcd_device(wait_sec: float = 8.0, safe_page0: bool = False) -> QKLcdDev
                 time.sleep(0.35)  # let udev uaccess finish applying ACL
                 break
             time.sleep(0.2)
+    elif safe_page0:
+        kb_set_lcd_usb(True, safe_page0=True)
     if not path:
         raise RuntimeError("QK100 Mk2 LCD (1919:1919) did not enumerate on USB")
     return QKLcdDevice(path)
