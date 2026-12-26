@@ -44,17 +44,17 @@ omarchy bar put dchristensen8.qwertykeys --section right
 
 ### 2. Add the `udev` rule (one-time)
 
-Linux restricts `/dev/hidraw*` to root by default. Create `/etc/udev/rules.d/62-qwertykeys.rules` (numbered before `73-seat-late.rules` so `uaccess` grants your active session ACL **only** to the vendor raw-HID configuration interface — never the boot keyboard/NKRO keystroke interfaces or raw `/dev/bus/usb` device nodes):
+Linux restricts `/dev/hidraw*` to root by default. Create `/etc/udev/rules.d/62-qwertykeys.rules` (numbered before `73-seat-late.rules` so `uaccess` grants your active session ACL **only** to the exact raw-HID configuration channel matching both interface `03/00/00` and the report descriptor checked by `qk_hid.py` / `qk_cat_theme.py` — never boot/NKRO keyboard interfaces or raw `/dev/bus/usb` device nodes):
 
 ```bash
 sudo tee /etc/udev/rules.d/62-qwertykeys.rules >/dev/null <<'EOF'
-# Qwertykeys / Neo / OwLab (0x36b0): vendor raw-HID config channel only (exclude boot/NKRO keyboard interfaces)
+# Qwertykeys / Neo / OwLab (0x36b0): exact raw-HID config channel only (03/00/00 + Usage Page 0xFF60 Usage 0x61)
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="36b0", ENV{QK_VENDOR}="1"
-SUBSYSTEM=="hidraw", ENV{QK_VENDOR}=="1", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ENV{QK_VENDOR}=="1", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", PROGRAM="/usr/bin/od -An -tx1 -N5 /sys%p/device/report_descriptor", RESULT=="06 60 ff 09 61", TAG+="uaccess"
 
-# Optional QK100 Mk2 LCD MCU (1919:1919): vendor raw-HID interface only
+# Optional QK100 Mk2 LCD MCU (1919:1919): exact LCD raw-HID interface only (03/00/00 + Usage Page 0x00FF Usage 0x01)
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1919", ATTRS{idProduct}=="1919", ENV{QK_LCD}="1"
-SUBSYSTEM=="hidraw", ENV{QK_LCD}=="1", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ENV{QK_LCD}=="1", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", PROGRAM="/usr/bin/od -An -tx1 -N5 /sys%p/device/report_descriptor", RESULT=="06 ff 00 09 01", TAG+="uaccess"
 EOF
 sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
 ```

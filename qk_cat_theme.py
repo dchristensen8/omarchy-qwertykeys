@@ -325,6 +325,7 @@ def recolor_cat_igm(stock_bytes: bytes, theme: dict[str, Any]) -> bytes:
 
 def find_hidraw(vid: int, pid: int | None, rd_prefix: bytes) -> str | None:
     for sys_dir in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
+        usb_if_dir = os.path.realpath(os.path.join(sys_dir, "device", ".."))
         try:
             ue = open(os.path.join(sys_dir, "device", "uevent"), "r", encoding="utf-8", errors="ignore").read()
             m = re.search(r"HID_ID=[0-9A-Fa-f]+:0*([0-9A-Fa-f]+):0*([0-9A-Fa-f]+)", ue)
@@ -332,6 +333,11 @@ def find_hidraw(vid: int, pid: int | None, rd_prefix: bytes) -> str | None:
                 continue
             d_vid, d_pid = int(m.group(1), 16), int(m.group(2), 16)
             if d_vid != vid or (pid is not None and d_pid != pid):
+                continue
+            iface_cls = open(os.path.join(usb_if_dir, "bInterfaceClass"), "r", encoding="utf-8").read().strip()
+            iface_sub = open(os.path.join(usb_if_dir, "bInterfaceSubClass"), "r", encoding="utf-8").read().strip()
+            iface_pro = open(os.path.join(usb_if_dir, "bInterfaceProtocol"), "r", encoding="utf-8").read().strip()
+            if (iface_cls, iface_sub, iface_pro) != ("03", "00", "00"):
                 continue
             rd = open(os.path.join(sys_dir, "device", "report_descriptor"), "rb").read()
             if rd[: len(rd_prefix)] == rd_prefix:
