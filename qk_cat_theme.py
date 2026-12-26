@@ -627,37 +627,66 @@ class QKLcdDevice:
         self.write_work_area(work)
 
 
+MAX_MEDIA_FILE_BYTES = 25 * 1024 * 1024  # 25 MB input cap
+MAX_SOURCE_PIXELS = 16_777_216  # 4096 x 4096 per frame cap
+MAX_SCAN_FRAMES = 500
+
+
 def encode_media_for_lcd(media_path: str, width: int = 172, height: int = 320, max_bytes: int = 2_900_000) -> tuple[bytes, int]:
-    """Encode a local PNG/JPG/WEBP/GIF into QK100 Mk2 LVGL RGB565 frames (172x320)."""
+    """Encode a local PNG/JPG/WEBP/GIF into QK100 Mk2 LVGL RGB565 frames (172x320).
+
+    Streams frames one at a time and caps input file size, dimensions, and frame
+    count up front so large animations never retain all full-size frames in RAM.
+    """
     from PIL import Image, ImageOps, ImageSequence
 
     if not os.path.isfile(media_path):
         raise FileNotFoundError(f"Media file not found: {media_path}")
-    im = Image.open(media_path)
-    raw_frames = [f.convert("RGB") for f in ImageSequence.Iterator(im)]
-    if not raw_frames:
-        raise ValueError("Image contains no readable frames")
+    file_size = os.path.getsize(media_path)
+    if file_size > MAX_MEDIA_FILE_BYTES:
+        raise ValueError(f"Media file too large ({file_size // (1024 * 1024)} MB; max {MAX_MEDIA_FILE_BYTES // (1024 * 1024)} MB)")
 
+    Image.MAX_IMAGE_PIXELS = MAX_SOURCE_PIXELS
     frame_bytes = 4 + width * height * 2
     max_frames = max(1, max_bytes // frame_bytes)
-    if len(raw_frames) > max_frames:
-        step = len(raw_frames) / max_frames
-        raw_frames = [raw_frames[int(i * step)] for i in range(max_frames)]
-
     hdr = struct.pack("<I", (height << 21) | (width << 10) | 4)
-    chunks: list[bytes] = []
-    for fr in raw_frames:
-        fitted = ImageOps.fit(fr, (width, height), method=Image.Resampling.LANCZOS)
-        rgb = fitted.tobytes()
-        out = bytearray(width * height * 2)
-        j = 0
-        for i in range(0, len(rgb), 3):
-            v = ((rgb[i] & 0xF8) << 8) | ((rgb[i + 1] & 0xFC) << 3) | (rgb[i + 2] >> 3)
-            out[j] = (v >> 8) & 0xFF
-            out[j + 1] = v & 0xFF
-            j += 2
-        chunks.append(hdr + bytes(out))
-    return b"".join(chunks), len(raw_frames)
+
+    with Image.open(media_path) as im:
+        src_w, src_h = im.size
+        if src_w * src_h > MAX_SOURCE_PIXELS:
+            raise ValueError(f"Image dimensions too large ({src_w}x{src_h})")
+
+        total_frames = max(1, min(int(getattr(im, "n_frames", 1)), MAX_SCAN_FRAMES))
+        if total_frames > max_frames:
+            step = total_frames / max_frames
+            target_indices = {int(i * step) for i in range(max_frames)}
+        else:
+            target_indices = set(range(total_frames))
+        last_target = max(target_indices)
+
+        chunks: list[bytes] = []
+        for idx, frame in enumerate(ImageSequence.Iterator(im)):
+            if idx > last_target or idx >= MAX_SCAN_FRAMES:
+                break
+            if idx not in target_indices:
+                continue
+            rgb_img = frame.convert("RGB")
+            fitted = ImageOps.fit(rgb_img, (width, height), method=Image.Resampling.LANCZOS)
+            rgb_img.close()
+            rgb = fitted.tobytes()
+            fitted.close()
+            out = bytearray(width * height * 2)
+            j = 0
+            for i in range(0, len(rgb), 3):
+                v = ((rgb[i] & 0xF8) << 8) | ((rgb[i + 1] & 0xFC) << 3) | (rgb[i + 2] >> 3)
+                out[j] = (v >> 8) & 0xFF
+                out[j + 1] = v & 0xFF
+                j += 2
+            chunks.append(hdr + bytes(out))
+
+    if not chunks:
+        raise ValueError("Image contains no readable frames")
+    return b"".join(chunks), len(chunks)
 
 
 def open_lcd_device(wait_sec: float = 8.0, safe_page0: bool = False) -> QKLcdDevice:

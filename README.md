@@ -44,16 +44,19 @@ omarchy bar put dchristensen8.qwertykeys --section right
 
 ### 2. Add the `udev` rule (one-time)
 
-Linux restricts `/dev/hidraw*` to root by default. Create `/etc/udev/rules.d/62-qwertykeys.rules` (numbered before `73-seat-late.rules` so `uaccess` grants your active session ACL):
+Linux restricts `/dev/hidraw*` to root by default. Create `/etc/udev/rules.d/62-qwertykeys.rules` (numbered before `73-seat-late.rules` so `uaccess` grants your active session ACL **only** to the vendor raw-HID configuration interface — never the boot keyboard/NKRO keystroke interfaces or raw `/dev/bus/usb` device nodes):
 
 ```bash
 sudo tee /etc/udev/rules.d/62-qwertykeys.rules >/dev/null <<'EOF'
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="36b0", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="36b0", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1919", ATTRS{idProduct}=="1919", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="1919", ATTR{idProduct}=="1919", MODE="0660", TAG+="uaccess"
+# Qwertykeys / Neo / OwLab (0x36b0): vendor raw-HID config channel only (exclude boot/NKRO keyboard interfaces)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="36b0", ENV{QK_VENDOR}="1"
+SUBSYSTEM=="hidraw", ENV{QK_VENDOR}=="1", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", TAG+="uaccess"
+
+# Optional QK100 Mk2 LCD MCU (1919:1919): vendor raw-HID interface only
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1919", ATTRS{idProduct}=="1919", ENV{QK_LCD}="1"
+SUBSYSTEM=="hidraw", ENV{QK_LCD}=="1", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", TAG+="uaccess"
 EOF
-sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=usb
+sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
 ```
 
 Unplug and replug your USB-C cable if the device was already connected.

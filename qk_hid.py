@@ -99,10 +99,16 @@ def _sanitize_text(val: str, max_len: int = 48) -> str:
 
 
 def find_hidraw_device() -> tuple[str, int, str] | None:
-    """Locate any connected Qwertykeys/Neo/OwLab (0x36B0) raw-HID interface."""
+    """Locate any connected Qwertykeys/Neo/OwLab (0x36B0) raw-HID config interface.
+
+    Strictly matches the vendor raw-HID interface (bInterfaceClass=03,
+    bInterfaceSubClass=00, bInterfaceProtocol=00, Usage Page 0xFF60 / Usage 0x61)
+    so boot keyboard and NKRO keystroke hidraw nodes are never opened.
+    """
     for sys_dir in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
         uevent_path = os.path.join(sys_dir, "device", "uevent")
         rd_path = os.path.join(sys_dir, "device", "report_descriptor")
+        usb_if_dir = os.path.realpath(os.path.join(sys_dir, "device", ".."))
         try:
             uevent = open(uevent_path, "r", encoding="utf-8", errors="ignore").read()
             m_id = re.search(r"HID_ID=[0-9A-Fa-f]+:0*([0-9A-Fa-f]+):0*([0-9A-Fa-f]+)", uevent)
@@ -111,6 +117,12 @@ def find_hidraw_device() -> tuple[str, int, str] | None:
             vid = int(m_id.group(1), 16)
             pid = int(m_id.group(2), 16)
             if vid != VENDOR_ID:
+                continue
+            # Ensure this is the non-boot vendor HID interface (03/00/00)
+            iface_cls = open(os.path.join(usb_if_dir, "bInterfaceClass"), "r", encoding="utf-8").read().strip()
+            iface_sub = open(os.path.join(usb_if_dir, "bInterfaceSubClass"), "r", encoding="utf-8").read().strip()
+            iface_pro = open(os.path.join(usb_if_dir, "bInterfaceProtocol"), "r", encoding="utf-8").read().strip()
+            if (iface_cls, iface_sub, iface_pro) != ("03", "00", "00"):
                 continue
             rd = open(rd_path, "rb").read()
             if rd[:5] != bytes([0x06, 0x60, 0xFF, 0x09, 0x61]):
