@@ -25,26 +25,10 @@ Panel {
     return raw.indexOf("file://") === 0 ? decodeURIComponent(raw.slice(7)) : raw
   }
 
-  readonly property string matrixHelperPath: {
-    var raw = Qt.resolvedUrl("qk_matrix_live.py").toString()
-    return raw.indexOf("file://") === 0 ? decodeURIComponent(raw.slice(7)) : raw
-  }
-
   property string activeTab: "rgb"
   property bool lcdBusy: false
   property string lcdStatus: ""
   property int uploadSlot: 0
-
-  property string matrixLiveMode: "off"
-  property string matrixLiveStatus: ""
-  property string paintColor: "#00d4ff"
-  property var paintCells: [
-    "#000000", "#000000", "#000000", "#000000", "#000000",
-    "#000000", "#000000", "#000000", "#000000", "#000000",
-    "#000000", "#000000", "#000000", "#000000", "#000000",
-    "#000000", "#000000", "#000000", "#000000", "#000000",
-    "#000000", "#000000", "#000000", "#000000", "#000000"
-  ]
 
   readonly property Item panelFlick: panel.loadedContent ? panel.loadedContent.panelFlick : null
   readonly property Item panelColumn: panel.loadedContent ? panel.loadedContent.panelColumn : null
@@ -96,7 +80,7 @@ Panel {
   property bool matrixOn: false
   property int matrixMode: 2
   property int matrixBrightness: 15
-  property string matrixColor: "#ff0000"
+  property int matrixSpeed: 1
   property int lcdPage: 0
   property int lcdIsland: 0
 
@@ -249,7 +233,7 @@ Panel {
     root.matrixOn = st.matrixOn
     root.matrixMode = st.matrixMode
     root.matrixBrightness = st.matrixBrightness
-    root.matrixColor = st.matrixColor
+    root.matrixSpeed = st.matrixSpeed
     root.lcdPage = st.lcdPage
     root.lcdIsland = st.lcdIsland
     root.nkro = st.nkro
@@ -328,54 +312,6 @@ Panel {
       "fi"
     ]
     filePickProc.running = true
-  }
-
-  function runMatrixLive(args) {
-    if (matrixProc.running) return
-    matrixProc.outputBuffer = ""
-    matrixProc.command = ["python3", root.matrixHelperPath, "--json"].concat(args)
-    matrixProc.running = true
-  }
-
-  function setMatrixLiveMode(mode) {
-    if (mode === "off") {
-      root.matrixLiveMode = "off"
-      root.matrixLiveStatus = ""
-      runMatrixLive(["stop"])
-    } else {
-      root.matrixLiveMode = mode
-      root.matrixLiveStatus = "Starting " + mode + "..."
-      runMatrixLive(["start", mode])
-    }
-  }
-
-  function togglePaintCell(idx) {
-    var next = root.paintCells.slice()
-    next[idx] = (next[idx].toLowerCase() === root.paintColor.toLowerCase()) ? "#000000" : root.paintColor
-    root.paintCells = next
-  }
-
-  function clearPaintGrid() {
-    var next = []
-    for (var i = 0; i < 25; i++) next.push("#000000")
-    root.paintCells = next
-  }
-
-  function fillPaintGrid() {
-    var next = []
-    for (var i = 0; i < 25; i++) next.push(root.paintColor)
-    root.paintCells = next
-  }
-
-  function sendPaintGrid() {
-    var hex = ""
-    for (var i = 0; i < 25; i++) {
-      var c = String(root.paintCells[i] || "#000000").replace("#", "")
-      hex += (c.length === 6 ? c : "000000")
-    }
-    root.matrixLiveMode = "custom"
-    root.matrixLiveStatus = "Custom 5×5 frame sent"
-    runMatrixLive(["frame", hex])
   }
 
   // ---- Keyboard cursor -----------------------------------------------------
@@ -561,47 +497,12 @@ Panel {
     }
   }
 
-  Process {
-    id: matrixProc
-    property string outputBuffer: ""
-    stdout: SplitParser {
-      onRead: function(line) {
-        matrixProc.outputBuffer += line
-      }
-    }
-    onExited: {
-      var trimmed = String(matrixProc.outputBuffer || "").trim()
-      try {
-        var res = JSON.parse(trimmed)
-        if (res) {
-          root.matrixLiveMode = res.active ? String(res.mode || "off") : (res.mode === "custom" ? "custom" : "off")
-          if (res.active && res.mode === "cpu_gpu" && res.cpu !== undefined) {
-            root.matrixLiveStatus = "CPU " + res.cpu + "% · RAM " + res.ram + "% · GPU " + res.gpu + "%"
-          } else if (res.active && res.mode === "mic_alert") {
-            root.matrixLiveStatus = res.mic_live ? "MIC LIVE (pulsing red)" : "Mic idle (guard active)"
-          } else if (res.active && res.mode === "pomodoro" && res.remaining_sec !== undefined) {
-            var mins = Math.floor(res.remaining_sec / 60)
-            var secs = res.remaining_sec % 60
-            root.matrixLiveStatus = "Pomodoro: " + mins + "m " + (secs < 10 ? "0" : "") + secs + "s left"
-          } else if (res.active) {
-            root.matrixLiveStatus = "Live widget active: " + root.plainSafe(res.mode)
-          } else if (res.mode === "custom") {
-            root.matrixLiveStatus = "Custom 5×5 frame active"
-          } else {
-            root.matrixLiveStatus = ""
-          }
-        }
-      } catch (e) {}
-    }
-  }
-
   onOpenedChanged: {
     if (opened) {
       cursorActive = false
       cursorRow = cursorRows.length > 0 ? cursorRows[0] : "osMode"
       if (panelFlick) panelFlick.contentY = 0
       refresh()
-      if (hasMatrix) runMatrixLive(["status"])
     } else {
       closeAllDropdowns()
     }
@@ -1004,7 +905,6 @@ Panel {
                       root.closeAllDropdowns()
                       root.activeTab = modelData.value
                       if (panelFlick) panelFlick.contentY = 0
-                      if (modelData.value === "matrix") root.runMatrixLive(["status"])
                     }
                   }
                 }
@@ -1193,7 +1093,7 @@ Panel {
             Column {
               visible: root.activeTab === "matrix" && root.hasMatrix
               width: parent.width
-              spacing: Commons.Style.space(8)
+              spacing: Commons.Style.space(6)
 
               Column {
                 width: parent.width
@@ -1220,10 +1120,7 @@ Panel {
                     { value: "1", label: "Meteor" },
                     { value: "2", label: "Code" }
                   ]
-                  onPicked: function(v) {
-                    if (root.matrixLiveMode !== "off") root.setMatrixLiveMode("off")
-                    root.setNum("matrixMode", ["matrix", "mode"], Number(v))
-                  }
+                  onPicked: function(v) { root.setNum("matrixMode", ["matrix", "mode"], Number(v)) }
                 }
 
                 SliderRow {
@@ -1234,221 +1131,29 @@ Panel {
                   onCommitted: function(v) { root.setNum("matrixBrightness", ["matrix", "brightness"], v) }
                 }
 
-                SettingRow {
+                SliderRow {
+                  id: matrixSpeedRow
                   visible: root.matrixOn
-                  rowKey: "matrixColor"
-                  label: strings.t("matrix.color")
-
-                  Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Commons.Style.space(6)
-
-                    Repeater {
-                      model: root.colorSwatches
-                      delegate: Rectangle {
-                        required property string modelData
-                        width: Commons.Style.space(18)
-                        height: Commons.Style.space(18)
-                        radius: width / 2
-                        color: modelData
-                        border.width: root.matrixColor.toLowerCase() === modelData.toLowerCase() ? 2 : 1
-                        border.color: root.matrixColor.toLowerCase() === modelData.toLowerCase()
-                          ? root.foreground
-                          : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.35)
-
-                        MouseArea {
-                          anchors.fill: parent
-                          cursorShape: Qt.PointingHandCursor
-                          onClicked: {
-                            Store.setOptimistic("matrixColor", modelData)
-                            root.runCtl(["matrix", "color", modelData])
-                          }
-                        }
-                      }
-                    }
-                  }
+                  rowKey: "matrixSpeed"
+                  label: strings.t("matrix.speed")
+                  minimum: 0
+                  maximum: 4
+                  step: 1
+                  value: root.matrixSpeed
+                  valueText: strings.t("value.speed").arg(Commons.I18n.formatNumber(Math.round(matrixSpeedRow.liveValue)))
+                  onCommitted: function(v) { root.setNum("matrixSpeed", ["matrix", "speed"], v) }
                 }
               }
 
-              // ---- Live 5x5 Widgets (Zero Flash Wear) ----------------------
-              Column {
+              Txt {
                 visible: root.matrixOn
-                width: parent.width
-                spacing: Commons.Style.space(6)
-
-                PanelSeparator { foreground: root.foreground }
-
-                SectionTitle { text: strings.t("section.matrixLive") }
-
-                Row {
-                  x: root.rowInset
-                  width: parent.width - root.rowInset * 2
-                  spacing: Commons.Style.space(4)
-
-                  Repeater {
-                    model: [
-                      { value: "off", label: strings.t("matrix.live.off") },
-                      { value: "cpu_gpu", label: strings.t("matrix.live.cpu") },
-                      { value: "mic_alert", label: strings.t("matrix.live.mic") },
-                      { value: "pomodoro", label: strings.t("matrix.live.pomo") },
-                      { value: "notify", label: strings.t("matrix.live.pulse") }
-                    ]
-                    delegate: Rectangle {
-                      required property var modelData
-                      readonly property bool selected: root.matrixLiveMode === modelData.value
-                      width: Math.floor((parent.width - parent.spacing * 4) / 5)
-                      height: Commons.Style.space(26)
-                      color: selected
-                        ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.24)
-                        : liveBtnMouse.containsMouse
-                          ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
-                          : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.03)
-                      border.width: 1
-                      border.color: selected ? root.accent : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.16)
-
-                      Txt {
-                        anchors.centerIn: parent
-                        text: modelData.label
-                        color: selected ? root.foreground : root.dim
-                        font.pixelSize: Commons.Style.font.caption
-                        font.bold: selected
-                      }
-
-                      MouseArea {
-                        id: liveBtnMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.setMatrixLiveMode(modelData.value)
-                      }
-                    }
-                  }
-                }
-
-                Txt {
-                  visible: root.matrixLiveStatus !== ""
-                  x: root.rowInset
-                  width: parent.width - root.rowInset * 2
-                  text: root.matrixLiveStatus
-                  color: root.accent
-                  font.pixelSize: Commons.Style.font.caption
-                }
-              }
-
-              // ---- Interactive 5x5 Pixel Painter ---------------------------
-              Column {
-                visible: root.matrixOn
-                width: parent.width
-                spacing: Commons.Style.space(8)
-
-                PanelSeparator { foreground: root.foreground }
-
-                SectionTitle { text: strings.t("section.matrixPaint") }
-
-                Row {
-                  x: root.rowInset
-                  width: parent.width - root.rowInset * 2
-                  spacing: Commons.Style.space(14)
-
-                  Grid {
-                    columns: 5
-                    rows: 5
-                    spacing: Commons.Style.space(4)
-
-                    Repeater {
-                      model: 25
-                      delegate: Rectangle {
-                        required property int index
-                        readonly property string cellHex: root.paintCells[index] || "#000000"
-                        width: Commons.Style.space(24)
-                        height: Commons.Style.space(24)
-                        radius: Commons.Style.space(4)
-                        color: cellHex === "#000000"
-                          ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07)
-                          : cellHex
-                        border.width: 1
-                        border.color: cellHex === "#000000"
-                          ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.22)
-                          : root.foreground
-
-                        MouseArea {
-                          anchors.fill: parent
-                          cursorShape: Qt.PointingHandCursor
-                          onClicked: root.togglePaintCell(index)
-                        }
-                      }
-                    }
-                  }
-
-                  Column {
-                    width: parent.width - Commons.Style.space(140) - parent.spacing
-                    spacing: Commons.Style.space(8)
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Grid {
-                      columns: 4
-                      spacing: Commons.Style.space(6)
-                      Repeater {
-                        model: root.colorSwatches
-                        delegate: Rectangle {
-                          required property string modelData
-                          width: Commons.Style.space(18)
-                          height: Commons.Style.space(18)
-                          radius: width / 2
-                          color: modelData
-                          border.width: root.paintColor.toLowerCase() === modelData.toLowerCase() ? 2 : 1
-                          border.color: root.paintColor.toLowerCase() === modelData.toLowerCase()
-                            ? root.foreground
-                            : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.35)
-                          MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.paintColor = modelData
-                          }
-                        }
-                      }
-                    }
-
-                    Button {
-                      width: parent.width
-                      text: strings.t("matrix.paint.send")
-                      bordered: true
-                      foreground: root.foreground
-                      background: root.background
-                      accent: root.accent
-                      fontFamily: root.fontFamily
-                      onClicked: root.sendPaintGrid()
-                    }
-
-                    Row {
-                      width: parent.width
-                      spacing: Commons.Style.space(4)
-
-                      Button {
-                        width: Math.floor((parent.width - parent.spacing) / 2)
-                        text: strings.t("matrix.paint.fill")
-                        bordered: true
-                        foreground: root.foreground
-                        background: root.background
-                        accent: root.accent
-                        fontFamily: root.fontFamily
-                        onClicked: root.fillPaintGrid()
-                      }
-
-                      Button {
-                        width: parent.width - Math.floor((parent.width - parent.spacing) / 2) - parent.spacing
-                        text: strings.t("matrix.paint.clear")
-                        bordered: true
-                        foreground: root.foreground
-                        background: root.background
-                        accent: root.accent
-                        fontFamily: root.fontFamily
-                        onClicked: root.clearPaintGrid()
-                      }
-                    }
-                  }
-                }
+                x: root.rowInset
+                width: parent.width - root.rowInset * 2
+                wrapMode: Text.WordWrap
+                elide: Text.ElideNone
+                text: strings.t("matrix.hint." + String(root.matrixMode))
+                color: root.dim
+                font.pixelSize: Commons.Style.font.caption
               }
             }
 
