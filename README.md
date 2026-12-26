@@ -50,11 +50,11 @@ Linux restricts `/dev/hidraw*` to root by default. Create `/etc/udev/rules.d/62-
 sudo tee /etc/udev/rules.d/62-qwertykeys.rules >/dev/null <<'EOF'
 # Qwertykeys / Neo / OwLab (0x36b0): exact raw-HID config channel only (03/00/00 + Usage Page 0xFF60 Usage 0x61)
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="36b0", ENV{QK_VENDOR}="1"
-SUBSYSTEM=="hidraw", ENV{QK_VENDOR}=="1", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", PROGRAM="/usr/bin/od -An -tx1 -N5 /sys%p/device/report_descriptor", RESULT=="06 60 ff 09 61", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ENV{QK_VENDOR}=="1", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", PROGRAM="/usr/bin/hexdump -vn5 -e '5/1 \"%02x\"' /sys%p/device/report_descriptor", RESULT=="0660ff0961", TAG+="uaccess"
 
 # Optional QK100 Mk2 LCD MCU (1919:1919): exact LCD raw-HID interface only (03/00/00 + Usage Page 0x00FF Usage 0x01)
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1919", ATTRS{idProduct}=="1919", ENV{QK_LCD}="1"
-SUBSYSTEM=="hidraw", ENV{QK_LCD}=="1", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", PROGRAM="/usr/bin/od -An -tx1 -N5 /sys%p/device/report_descriptor", RESULT=="06 ff 00 09 01", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ENV{QK_LCD}=="1", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", PROGRAM="/usr/bin/hexdump -vn5 -e '5/1 \"%02x\"' /sys%p/device/report_descriptor", RESULT=="06ff000901", TAG+="uaccess"
 EOF
 sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
 ```
