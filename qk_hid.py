@@ -291,6 +291,20 @@ class QKHidDevice:
             offset += length
 
 
+    def write_matrix_frame(self, rgb75: bytes | list[int]) -> None:
+        buf = list(rgb75[:75])
+        if len(buf) < 75:
+            buf.extend([0] * (75 - len(buf)))
+        r0 = self._xfer(59, [0, 0, 56, 0, 0, 0, *buf[:56]])
+        r1 = self._xfer(59, [56, 0, 19, 0, 0, 0, *buf[56:75]])
+        rs = self._xfer(60, [0, 0, 56, 0])
+        if r0[7] != ACK_OK or r1[7] != ACK_OK or rs[7] != ACK_OK:
+            raise RuntimeError(f"Matrix frame sync failed ({r0[7]}, {r1[7]}, {rs[7]})")
+
+    def close_matrix_sync(self) -> None:
+        self._xfer(61, [0, 0, 56, 0])
+
+
 def _u24_le_decode(b0: int, b1: int, b2: int) -> int:
     return (b2 << 16) | (b1 << 8) | b0
 
@@ -417,6 +431,8 @@ def decode_state(name: str, info: dict[str, Any], raw: list[int], bat: dict[str,
             "deep_sleep_sec": _u24_le_decode(raw[49], raw[50], raw[51]),
             "snap_tap": raw[58] == 1,
             "numlock_mode": (raw[62] == 1) if ext else False,
+            "lcd_page": raw[59] if ext else 0,
+            "lcd_island": raw[60] if ext else 0,
         })
     return state
 
@@ -566,6 +582,14 @@ def apply_command(info: dict[str, Any], raw: list[int], args: list[str]) -> bool
     if cmd == "numlock" and ext:
         raw[62] = 1 if _parse_bool(sub) else 0
         return True
+    if cmd == "lcd" and ext:
+        if sub == "page":
+            raw[59] = max(0, min(3, int(val)))
+        elif sub == "island":
+            raw[60] = max(0, min(2, int(val)))
+        else:
+            raise ValueError(f"Unknown lcd subcommand: {sub}")
+        return True
     if cmd == "sleep":
         b0, b1, b2 = _u24_le_encode(int(sub))
         raw[idx_sleep], raw[idx_sleep + 1], raw[idx_sleep + 2] = b0, b1, b2
@@ -592,6 +616,29 @@ def main() -> int:
         return 0 if json_mode else 1
 
     path, pid, name = found
+    # Direct RAM-only 5x5 dot-matrix frame commands (zero flash wear)
+    if len(argv) >= 2 and argv[0] == "matrix" and argv[1] in ("frame", "sync-close"):
+        try:
+            with QKHidDevice(path, pid, name) as dev:
+                dev.start_comm()
+                try:
+                    if argv[1] == "frame":
+                        if len(argv) < 3:
+                            raise ValueError("Usage: matrix frame <150-hex-chars>")
+                        raw_rgb = bytes.fromhex(argv[2].strip())
+                        dev.write_matrix_frame(raw_rgb)
+                    else:
+                        dev.close_matrix_sync()
+                finally:
+                    dev.stop_comm()
+            out = {"connected": True, "ok": True, "action": f"matrix-{argv[1]}"}
+            print(json.dumps(out) if json_mode else f"OK: matrix {argv[1]}")
+            return 0
+        except Exception as exc:
+            out = {"connected": True, "ok": False, "error": _sanitize_text(str(exc), 120)}
+            print(json.dumps(out) if json_mode else f"Error: {exc}")
+            return 0 if json_mode else 1
+
     try:
         with QKHidDevice(path, pid, name) as dev:
             dev.start_comm()

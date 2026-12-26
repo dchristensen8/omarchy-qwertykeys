@@ -25,8 +25,26 @@ Panel {
     return raw.indexOf("file://") === 0 ? decodeURIComponent(raw.slice(7)) : raw
   }
 
+  readonly property string matrixHelperPath: {
+    var raw = Qt.resolvedUrl("qk_matrix_live.py").toString()
+    return raw.indexOf("file://") === 0 ? decodeURIComponent(raw.slice(7)) : raw
+  }
+
+  property string activeTab: "rgb"
   property bool lcdBusy: false
   property string lcdStatus: ""
+  property int uploadSlot: 0
+
+  property string matrixLiveMode: "off"
+  property string matrixLiveStatus: ""
+  property string paintColor: "#00d4ff"
+  property var paintCells: [
+    "#000000", "#000000", "#000000", "#000000", "#000000",
+    "#000000", "#000000", "#000000", "#000000", "#000000",
+    "#000000", "#000000", "#000000", "#000000", "#000000",
+    "#000000", "#000000", "#000000", "#000000", "#000000",
+    "#000000", "#000000", "#000000", "#000000", "#000000"
+  ]
 
   readonly property Item panelFlick: panel.loadedContent ? panel.loadedContent.panelFlick : null
   readonly property Item panelColumn: panel.loadedContent ? panel.loadedContent.panelColumn : null
@@ -78,6 +96,9 @@ Panel {
   property bool matrixOn: false
   property int matrixMode: 2
   property int matrixBrightness: 15
+  property string matrixColor: "#ff0000"
+  property int lcdPage: 0
+  property int lcdIsland: 0
 
   property bool nkro: true
   property bool macMode: false
@@ -88,7 +109,22 @@ Panel {
   property bool snapTap: false
   property int sleepSec: 180
 
-  readonly property bool hasAccentSection: showLogo || showSide || hasExtended || hasMatrix
+  readonly property bool hasAccentSection: showLogo || showSide || hasExtended
+
+  readonly property var visibleTabs: {
+    var tabs = [{ value: "rgb", label: strings.t("tab.rgb") }]
+    if (hasMatrix) tabs.push({ value: "matrix", label: strings.t("tab.matrix") })
+    if (hasExtended) tabs.push({ value: "lcd", label: strings.t("tab.lcd") })
+    tabs.push({ value: "modes", label: strings.t("tab.modes") })
+    return tabs
+  }
+  onVisibleTabsChanged: {
+    var ok = false
+    for (var i = 0; i < visibleTabs.length; i++) {
+      if (visibleTabs[i].value === activeTab) { ok = true; break }
+    }
+    if (!ok) activeTab = "rgb"
+  }
 
   readonly property var backlightOptions: [
     { value: "1", label: "Wave" },
@@ -213,6 +249,9 @@ Panel {
     root.matrixOn = st.matrixOn
     root.matrixMode = st.matrixMode
     root.matrixBrightness = st.matrixBrightness
+    root.matrixColor = st.matrixColor
+    root.lcdPage = st.lcdPage
+    root.lcdIsland = st.lcdIsland
     root.nkro = st.nkro
     root.macMode = st.macMode
     root.winLock = st.winLock
@@ -262,16 +301,81 @@ Panel {
     runCtl(["light", "color", hex])
   }
 
-  function runLcdAction(action) {
+  function runLcdAction(action, extraArgs) {
     if (lcdBusy) return
     lcdBusy = true
     if (action === "sync-cat") lcdStatus = strings.t("screen.busyCat")
     else if (action === "sync-clock") lcdStatus = strings.t("screen.busyClock")
+    else if (action === "upload-media") lcdStatus = strings.t("screen.busyUpload")
     else lcdStatus = strings.t("screen.busyRestore")
     lcdProc.outputBuffer = ""
     lcdProc.pendingAction = action
-    lcdProc.command = ["python3", root.lcdHelperPath, "--json", action]
+    var cmd = ["python3", root.lcdHelperPath, "--json", action]
+    if (extraArgs && extraArgs.length > 0) cmd = cmd.concat(extraArgs)
+    lcdProc.command = cmd
     lcdProc.running = true
+  }
+
+  function pickAndUploadMedia() {
+    if (lcdBusy || filePickProc.running) return
+    filePickProc.outputBuffer = ""
+    filePickProc.command = [
+      "sh", "-c",
+      "if command -v zenity >/dev/null 2>&1; then " +
+        "zenity --file-selection --title='Choose Image or GIF for QK100 Mk2 LCD' --file-filter='Images & GIFs | *.png *.jpg *.jpeg *.webp *.gif'; " +
+      "elif command -v kdialog >/dev/null 2>&1; then " +
+        "kdialog --getopenfilename ~ '*.png *.jpg *.jpeg *.webp *.gif|Images & GIFs'; " +
+      "fi"
+    ]
+    filePickProc.running = true
+  }
+
+  function runMatrixLive(args) {
+    if (matrixProc.running) return
+    matrixProc.outputBuffer = ""
+    matrixProc.command = ["python3", root.matrixHelperPath, "--json"].concat(args)
+    matrixProc.running = true
+  }
+
+  function setMatrixLiveMode(mode) {
+    if (mode === "off") {
+      root.matrixLiveMode = "off"
+      root.matrixLiveStatus = ""
+      runMatrixLive(["stop"])
+    } else {
+      root.matrixLiveMode = mode
+      root.matrixLiveStatus = "Starting " + mode + "..."
+      runMatrixLive(["start", mode])
+    }
+  }
+
+  function togglePaintCell(idx) {
+    var next = root.paintCells.slice()
+    next[idx] = (next[idx].toLowerCase() === root.paintColor.toLowerCase()) ? "#000000" : root.paintColor
+    root.paintCells = next
+  }
+
+  function clearPaintGrid() {
+    var next = []
+    for (var i = 0; i < 25; i++) next.push("#000000")
+    root.paintCells = next
+  }
+
+  function fillPaintGrid() {
+    var next = []
+    for (var i = 0; i < 25; i++) next.push(root.paintColor)
+    root.paintCells = next
+  }
+
+  function sendPaintGrid() {
+    var hex = ""
+    for (var i = 0; i < 25; i++) {
+      var c = String(root.paintCells[i] || "#000000").replace("#", "")
+      hex += (c.length === 6 ? c : "000000")
+    }
+    root.matrixLiveMode = "custom"
+    root.matrixLiveStatus = "Custom 5×5 frame sent"
+    runMatrixLive(["frame", hex])
   }
 
   // ---- Keyboard cursor -----------------------------------------------------
@@ -430,6 +534,7 @@ Panel {
         if (res && res.ok) {
           if (lcdProc.pendingAction === "sync-cat") root.lcdStatus = strings.t("screen.doneCat")
           else if (lcdProc.pendingAction === "sync-clock") root.lcdStatus = strings.t("screen.doneClock")
+          else if (lcdProc.pendingAction === "upload-media") root.lcdStatus = strings.t("screen.doneUpload").arg(String((res.slot || 0) + 1))
           else root.lcdStatus = strings.t("screen.doneRestore")
         } else {
           root.lcdStatus = root.plainSafe(res && res.error ? res.error : "LCD action failed")
@@ -440,12 +545,63 @@ Panel {
     }
   }
 
+  Process {
+    id: filePickProc
+    property string outputBuffer: ""
+    stdout: SplitParser {
+      onRead: function(line) {
+        filePickProc.outputBuffer += line
+      }
+    }
+    onExited: {
+      var chosen = String(filePickProc.outputBuffer || "").trim()
+      if (chosen !== "") {
+        root.runLcdAction("upload-media", [chosen, "--slot", String(root.uploadSlot)])
+      }
+    }
+  }
+
+  Process {
+    id: matrixProc
+    property string outputBuffer: ""
+    stdout: SplitParser {
+      onRead: function(line) {
+        matrixProc.outputBuffer += line
+      }
+    }
+    onExited: {
+      var trimmed = String(matrixProc.outputBuffer || "").trim()
+      try {
+        var res = JSON.parse(trimmed)
+        if (res) {
+          root.matrixLiveMode = res.active ? String(res.mode || "off") : (res.mode === "custom" ? "custom" : "off")
+          if (res.active && res.mode === "cpu_gpu" && res.cpu !== undefined) {
+            root.matrixLiveStatus = "CPU " + res.cpu + "% · RAM " + res.ram + "% · GPU " + res.gpu + "%"
+          } else if (res.active && res.mode === "mic_alert") {
+            root.matrixLiveStatus = res.mic_live ? "MIC LIVE (pulsing red)" : "Mic idle (guard active)"
+          } else if (res.active && res.mode === "pomodoro" && res.remaining_sec !== undefined) {
+            var mins = Math.floor(res.remaining_sec / 60)
+            var secs = res.remaining_sec % 60
+            root.matrixLiveStatus = "Pomodoro: " + mins + "m " + (secs < 10 ? "0" : "") + secs + "s left"
+          } else if (res.active) {
+            root.matrixLiveStatus = "Live widget active: " + root.plainSafe(res.mode)
+          } else if (res.mode === "custom") {
+            root.matrixLiveStatus = "Custom 5×5 frame active"
+          } else {
+            root.matrixLiveStatus = ""
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
   onOpenedChanged: {
     if (opened) {
       cursorActive = false
       cursorRow = cursorRows.length > 0 ? cursorRows[0] : "osMode"
       if (panelFlick) panelFlick.contentY = 0
       refresh()
+      if (hasMatrix) runMatrixLive(["status"])
     } else {
       closeAllDropdowns()
     }
@@ -808,86 +964,306 @@ Panel {
             width: parent.width
             spacing: Commons.Style.space(10)
 
-            // ---- Backlight RGB ---------------------------------------------
+            // ---- Top Page Tabs (RGB | Matrix | LCD | Modes) ----------------
+            Row {
+              x: root.rowInset
+              width: parent.width - root.rowInset * 2
+              spacing: Commons.Style.space(4)
+
+              Repeater {
+                model: root.visibleTabs
+                delegate: Rectangle {
+                  required property var modelData
+                  readonly property bool isCurrent: root.activeTab === modelData.value
+                  width: Math.floor((parent.width - parent.spacing * (root.visibleTabs.length - 1)) / root.visibleTabs.length)
+                  height: Commons.Style.space(28)
+                  color: isCurrent
+                    ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.24)
+                    : tabMouse.containsMouse
+                      ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
+                      : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.03)
+                  border.width: 1
+                  border.color: isCurrent
+                    ? root.accent
+                    : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.16)
+
+                  Txt {
+                    anchors.centerIn: parent
+                    text: modelData.label
+                    color: isCurrent ? root.foreground : root.dim
+                    font.pixelSize: Commons.Style.font.caption
+                    font.bold: isCurrent
+                  }
+
+                  MouseArea {
+                    id: tabMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                      root.closeAllDropdowns()
+                      root.activeTab = modelData.value
+                      if (panelFlick) panelFlick.contentY = 0
+                      if (modelData.value === "matrix") root.runMatrixLive(["status"])
+                    }
+                  }
+                }
+              }
+            }
+
+            // ==== PAGE 1: RGB & ACCENT ======================================
             Column {
-              visible: root.showLight
+              visible: root.activeTab === "rgb"
               width: parent.width
-              spacing: Commons.Style.space(2)
+              spacing: Commons.Style.space(10)
 
-              PanelSeparator { foreground: root.foreground }
+              // ---- Backlight RGB -------------------------------------------
+              Column {
+                visible: root.showLight
+                width: parent.width
+                spacing: Commons.Style.space(2)
 
-              SectionTitle { text: strings.t("section.backlight") }
+                PanelSeparator { foreground: root.foreground }
 
-              DropdownRow {
-                id: effectRow
-                visible: root.lightOn
-                rowKey: "lightMode"
-                label: strings.t("backlight.mode")
-                value: String(root.lightMode)
-                options: root.backlightOptions
-                onPicked: function(v) { root.setNum("lightMode", ["light", "mode"], Number(v)) }
+                SectionTitle { text: strings.t("section.backlight") }
+
+                DropdownRow {
+                  id: effectRow
+                  visible: root.lightOn
+                  rowKey: "lightMode"
+                  label: strings.t("backlight.mode")
+                  value: String(root.lightMode)
+                  options: root.backlightOptions
+                  onPicked: function(v) { root.setNum("lightMode", ["light", "mode"], Number(v)) }
+                }
+
+                SliderRow {
+                  visible: root.lightOn
+                  rowKey: "lightBrightness"
+                  label: strings.t("backlight.brightness")
+                  value: root.lightBrightness
+                  onCommitted: function(v) { root.setNum("lightBrightness", ["light", "brightness"], v) }
+                }
+
+                SliderRow {
+                  id: speedSliderRow
+                  visible: root.lightOn
+                  rowKey: "lightSpeed"
+                  label: strings.t("backlight.speed")
+                  minimum: 0
+                  maximum: 4
+                  step: 1
+                  value: root.lightSpeed
+                  valueText: strings.t("value.speed").arg(Commons.I18n.formatNumber(Math.round(speedSliderRow.liveValue)))
+                  onCommitted: function(v) { root.setNum("lightSpeed", ["light", "speed"], v) }
+                }
+
+                SwitchRow {
+                  visible: root.lightOn
+                  rowKey: "lightRainbow"
+                  label: strings.t("backlight.rainbow")
+                  checked: root.lightRainbow
+                  onActivated: root.setBool("lightRainbow", ["light", "rainbow", "on"], ["light", "rainbow", "off"], !root.lightRainbow)
+                }
+
+                SettingRow {
+                  visible: root.lightOn
+                  rowKey: "lightColor"
+                  label: strings.t("backlight.color")
+
+                  Row {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Commons.Style.space(6)
+
+                    Repeater {
+                      model: root.colorSwatches
+                      delegate: Rectangle {
+                        required property string modelData
+                        required property int index
+                        width: Commons.Style.space(18)
+                        height: Commons.Style.space(18)
+                        radius: width / 2
+                        color: modelData
+                        border.width: (!root.lightRainbow && root.lightColor.toLowerCase() === modelData.toLowerCase())
+                          || (root.cursorActive && root.cursorRow === "lightColor" && root.colorIndex === index) ? 2 : 1
+                        border.color: (!root.lightRainbow && root.lightColor.toLowerCase() === modelData.toLowerCase())
+                          ? root.foreground
+                          : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.35)
+
+                        MouseArea {
+                          anchors.fill: parent
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: {
+                            root.colorIndex = index
+                            root.pickLightColor(modelData)
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+
+                SegmentedRow {
+                  visible: root.lightOn && root.hasExtended
+                  rowKey: "lightDirection"
+                  label: strings.t("backlight.direction")
+                  value: String(root.lightDirection)
+                  options: [
+                    { value: "0", label: strings.t("direction.forward") },
+                    { value: "1", label: strings.t("direction.reverse") }
+                  ]
+                  onPicked: function(v) { root.setNum("lightDirection", ["light", "direction"], Number(v)) }
+                }
               }
 
-              SliderRow {
-                visible: root.lightOn
-                rowKey: "lightBrightness"
-                label: strings.t("backlight.brightness")
-                value: root.lightBrightness
-                onCommitted: function(v) { root.setNum("lightBrightness", ["light", "brightness"], v) }
+              // ---- Logo & Accent Lighting ----------------------------------
+              Column {
+                visible: root.hasAccentSection
+                width: parent.width
+                spacing: Commons.Style.space(2)
+
+                PanelSeparator { foreground: root.foreground }
+
+                SectionTitle { text: strings.t("section.accent") }
+
+                SwitchRow {
+                  visible: root.showLogo
+                  rowKey: "logoOn"
+                  label: strings.t("logo.enable")
+                  checked: root.logoOn
+                  onActivated: root.setBool("logoOn", ["logo", "on"], ["logo", "off"], !root.logoOn)
+                }
+
+                DropdownRow {
+                  id: logoModeRow
+                  visible: root.showLogo && root.logoOn
+                  rowKey: "logoMode"
+                  label: strings.t("logo.mode")
+                  value: String(root.logoMode)
+                  options: root.logoOptions
+                  onPicked: function(v) { root.setNum("logoMode", ["logo", "mode"], Number(v)) }
+                }
+
+                SliderRow {
+                  visible: root.showLogo && root.logoOn
+                  rowKey: "logoBrightness"
+                  label: strings.t("logo.brightness")
+                  value: root.logoBrightness
+                  onCommitted: function(v) { root.setNum("logoBrightness", ["logo", "brightness"], v) }
+                }
+
+                SwitchRow {
+                  visible: root.showSide
+                  rowKey: "sideOn"
+                  label: strings.t("side.enable")
+                  checked: root.sideOn
+                  onActivated: root.setBool("sideOn", ["side", "on"], ["side", "off"], !root.sideOn)
+                }
+
+                DropdownRow {
+                  id: sideModeRow
+                  visible: root.showSide && root.sideOn
+                  rowKey: "sideMode"
+                  label: strings.t("side.mode")
+                  value: String(root.sideMode)
+                  options: root.sideOptions
+                  onPicked: function(v) { root.setNum("sideMode", ["side", "mode"], Number(v)) }
+                }
+
+                SliderRow {
+                  visible: root.showSide && root.sideOn
+                  rowKey: "sideBrightness"
+                  label: strings.t("side.brightness")
+                  value: root.sideBrightness
+                  onCommitted: function(v) { root.setNum("sideBrightness", ["side", "brightness"], v) }
+                }
+
+                SwitchRow {
+                  visible: root.hasExtended
+                  rowKey: "pickupOn"
+                  label: strings.t("pickup.enable")
+                  checked: root.pickupOn
+                  onActivated: root.setBool("pickupOn", ["pickup", "on"], ["pickup", "off"], !root.pickupOn)
+                }
               }
+            }
 
-              SliderRow {
-                id: speedSliderRow
-                visible: root.lightOn
-                rowKey: "lightSpeed"
-                label: strings.t("backlight.speed")
-                minimum: 0
-                maximum: 4
-                step: 1
-                value: root.lightSpeed
-                valueText: strings.t("value.speed").arg(Commons.I18n.formatNumber(Math.round(speedSliderRow.liveValue)))
-                onCommitted: function(v) { root.setNum("lightSpeed", ["light", "speed"], v) }
-              }
+            // ==== PAGE 2: DEDICATED 5x5 DOT-MATRIX ==========================
+            Column {
+              visible: root.activeTab === "matrix" && root.hasMatrix
+              width: parent.width
+              spacing: Commons.Style.space(8)
 
-              SwitchRow {
-                visible: root.lightOn
-                rowKey: "lightRainbow"
-                label: strings.t("backlight.rainbow")
-                checked: root.lightRainbow
-                onActivated: root.setBool("lightRainbow", ["light", "rainbow", "on"], ["light", "rainbow", "off"], !root.lightRainbow)
-              }
+              Column {
+                width: parent.width
+                spacing: Commons.Style.space(2)
 
-              SettingRow {
-                visible: root.lightOn
-                rowKey: "lightColor"
-                label: strings.t("backlight.color")
+                PanelSeparator { foreground: root.foreground }
 
-                Row {
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  spacing: Commons.Style.space(6)
+                SectionTitle { text: strings.t("section.matrix") }
 
-                  Repeater {
-                    model: root.colorSwatches
-                    delegate: Rectangle {
-                      required property string modelData
-                      required property int index
-                      width: Commons.Style.space(18)
-                      height: Commons.Style.space(18)
-                      radius: width / 2
-                      color: modelData
-                      border.width: (!root.lightRainbow && root.lightColor.toLowerCase() === modelData.toLowerCase())
-                        || (root.cursorActive && root.cursorRow === "lightColor" && root.colorIndex === index) ? 2 : 1
-                      border.color: (!root.lightRainbow && root.lightColor.toLowerCase() === modelData.toLowerCase())
-                        ? root.foreground
-                        : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.35)
+                SwitchRow {
+                  rowKey: "matrixOn"
+                  label: strings.t("matrix.enable")
+                  checked: root.matrixOn
+                  onActivated: root.setBool("matrixOn", ["matrix", "on"], ["matrix", "off"], !root.matrixOn)
+                }
 
-                      MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                          root.colorIndex = index
-                          root.pickLightColor(modelData)
+                SegmentedRow {
+                  visible: root.matrixOn
+                  rowKey: "matrixMode"
+                  label: strings.t("matrix.mode")
+                  value: String(root.matrixMode)
+                  options: [
+                    { value: "0", label: "Type" },
+                    { value: "1", label: "Meteor" },
+                    { value: "2", label: "Code" }
+                  ]
+                  onPicked: function(v) {
+                    if (root.matrixLiveMode !== "off") root.setMatrixLiveMode("off")
+                    root.setNum("matrixMode", ["matrix", "mode"], Number(v))
+                  }
+                }
+
+                SliderRow {
+                  visible: root.matrixOn
+                  rowKey: "matrixBrightness"
+                  label: strings.t("matrix.brightness")
+                  value: root.matrixBrightness
+                  onCommitted: function(v) { root.setNum("matrixBrightness", ["matrix", "brightness"], v) }
+                }
+
+                SettingRow {
+                  visible: root.matrixOn
+                  rowKey: "matrixColor"
+                  label: strings.t("matrix.color")
+
+                  Row {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Commons.Style.space(6)
+
+                    Repeater {
+                      model: root.colorSwatches
+                      delegate: Rectangle {
+                        required property string modelData
+                        width: Commons.Style.space(18)
+                        height: Commons.Style.space(18)
+                        radius: width / 2
+                        color: modelData
+                        border.width: root.matrixColor.toLowerCase() === modelData.toLowerCase() ? 2 : 1
+                        border.color: root.matrixColor.toLowerCase() === modelData.toLowerCase()
+                          ? root.foreground
+                          : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.35)
+
+                        MouseArea {
+                          anchors.fill: parent
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: {
+                            Store.setOptimistic("matrixColor", modelData)
+                            root.runCtl(["matrix", "color", modelData])
+                          }
                         }
                       }
                     }
@@ -895,121 +1271,327 @@ Panel {
                 }
               }
 
-              SegmentedRow {
-                visible: root.lightOn && root.hasExtended
-                rowKey: "lightDirection"
-                label: strings.t("backlight.direction")
-                value: String(root.lightDirection)
-                options: [
-                  { value: "0", label: strings.t("direction.forward") },
-                  { value: "1", label: strings.t("direction.reverse") }
-                ]
-                onPicked: function(v) { root.setNum("lightDirection", ["light", "direction"], Number(v)) }
+              // ---- Live 5x5 Widgets (Zero Flash Wear) ----------------------
+              Column {
+                visible: root.matrixOn
+                width: parent.width
+                spacing: Commons.Style.space(6)
+
+                PanelSeparator { foreground: root.foreground }
+
+                SectionTitle { text: strings.t("section.matrixLive") }
+
+                Row {
+                  x: root.rowInset
+                  width: parent.width - root.rowInset * 2
+                  spacing: Commons.Style.space(4)
+
+                  Repeater {
+                    model: [
+                      { value: "off", label: strings.t("matrix.live.off") },
+                      { value: "cpu_gpu", label: strings.t("matrix.live.cpu") },
+                      { value: "mic_alert", label: strings.t("matrix.live.mic") },
+                      { value: "pomodoro", label: strings.t("matrix.live.pomo") },
+                      { value: "notify", label: strings.t("matrix.live.pulse") }
+                    ]
+                    delegate: Rectangle {
+                      required property var modelData
+                      readonly property bool selected: root.matrixLiveMode === modelData.value
+                      width: Math.floor((parent.width - parent.spacing * 4) / 5)
+                      height: Commons.Style.space(26)
+                      color: selected
+                        ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.24)
+                        : liveBtnMouse.containsMouse
+                          ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
+                          : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.03)
+                      border.width: 1
+                      border.color: selected ? root.accent : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.16)
+
+                      Txt {
+                        anchors.centerIn: parent
+                        text: modelData.label
+                        color: selected ? root.foreground : root.dim
+                        font.pixelSize: Commons.Style.font.caption
+                        font.bold: selected
+                      }
+
+                      MouseArea {
+                        id: liveBtnMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.setMatrixLiveMode(modelData.value)
+                      }
+                    }
+                  }
+                }
+
+                Txt {
+                  visible: root.matrixLiveStatus !== ""
+                  x: root.rowInset
+                  width: parent.width - root.rowInset * 2
+                  text: root.matrixLiveStatus
+                  color: root.accent
+                  font.pixelSize: Commons.Style.font.caption
+                }
+              }
+
+              // ---- Interactive 5x5 Pixel Painter ---------------------------
+              Column {
+                visible: root.matrixOn
+                width: parent.width
+                spacing: Commons.Style.space(8)
+
+                PanelSeparator { foreground: root.foreground }
+
+                SectionTitle { text: strings.t("section.matrixPaint") }
+
+                Row {
+                  x: root.rowInset
+                  width: parent.width - root.rowInset * 2
+                  spacing: Commons.Style.space(14)
+
+                  Grid {
+                    columns: 5
+                    rows: 5
+                    spacing: Commons.Style.space(4)
+
+                    Repeater {
+                      model: 25
+                      delegate: Rectangle {
+                        required property int index
+                        readonly property string cellHex: root.paintCells[index] || "#000000"
+                        width: Commons.Style.space(24)
+                        height: Commons.Style.space(24)
+                        radius: Commons.Style.space(4)
+                        color: cellHex === "#000000"
+                          ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07)
+                          : cellHex
+                        border.width: 1
+                        border.color: cellHex === "#000000"
+                          ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.22)
+                          : root.foreground
+
+                        MouseArea {
+                          anchors.fill: parent
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: root.togglePaintCell(index)
+                        }
+                      }
+                    }
+                  }
+
+                  Column {
+                    width: parent.width - Commons.Style.space(140) - parent.spacing
+                    spacing: Commons.Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Grid {
+                      columns: 4
+                      spacing: Commons.Style.space(6)
+                      Repeater {
+                        model: root.colorSwatches
+                        delegate: Rectangle {
+                          required property string modelData
+                          width: Commons.Style.space(18)
+                          height: Commons.Style.space(18)
+                          radius: width / 2
+                          color: modelData
+                          border.width: root.paintColor.toLowerCase() === modelData.toLowerCase() ? 2 : 1
+                          border.color: root.paintColor.toLowerCase() === modelData.toLowerCase()
+                            ? root.foreground
+                            : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.35)
+                          MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.paintColor = modelData
+                          }
+                        }
+                      }
+                    }
+
+                    Button {
+                      width: parent.width
+                      text: strings.t("matrix.paint.send")
+                      bordered: true
+                      foreground: root.foreground
+                      background: root.background
+                      accent: root.accent
+                      fontFamily: root.fontFamily
+                      onClicked: root.sendPaintGrid()
+                    }
+
+                    Row {
+                      width: parent.width
+                      spacing: Commons.Style.space(4)
+
+                      Button {
+                        width: Math.floor((parent.width - parent.spacing) / 2)
+                        text: strings.t("matrix.paint.fill")
+                        bordered: true
+                        foreground: root.foreground
+                        background: root.background
+                        accent: root.accent
+                        fontFamily: root.fontFamily
+                        onClicked: root.fillPaintGrid()
+                      }
+
+                      Button {
+                        width: parent.width - Math.floor((parent.width - parent.spacing) / 2) - parent.spacing
+                        text: strings.t("matrix.paint.clear")
+                        bordered: true
+                        foreground: root.foreground
+                        background: root.background
+                        accent: root.accent
+                        fontFamily: root.fontFamily
+                        onClicked: root.clearPaintGrid()
+                      }
+                    }
+                  }
+                }
               }
             }
 
-            // ---- Accent Lighting & Dot-Matrix ------------------------------
+            // ==== PAGE 3: DEDICATED LCD SCREEN ==============================
             Column {
-              visible: root.hasAccentSection
+              visible: root.activeTab === "lcd" && root.hasExtended
               width: parent.width
-              spacing: Commons.Style.space(2)
+              spacing: Commons.Style.space(8)
 
-              PanelSeparator { foreground: root.foreground }
+              Column {
+                width: parent.width
+                spacing: Commons.Style.space(2)
 
-              SectionTitle { text: strings.t("section.accent") }
+                PanelSeparator { foreground: root.foreground }
 
-              SwitchRow {
-                visible: root.showLogo
-                rowKey: "logoOn"
-                label: strings.t("logo.enable")
-                checked: root.logoOn
-                onActivated: root.setBool("logoOn", ["logo", "on"], ["logo", "off"], !root.logoOn)
+                SectionTitle { text: strings.t("section.screen") }
+
+                SegmentedRow {
+                  rowKey: "lcdPage"
+                  label: strings.t("screen.page")
+                  value: String(root.lcdPage)
+                  options: [
+                    { value: "0", label: strings.t("screen.page.clock") },
+                    { value: "1", label: strings.t("screen.page.custom") },
+                    { value: "2", label: strings.t("screen.page.cat") },
+                    { value: "3", label: strings.t("screen.page.extra") }
+                  ]
+                  onPicked: function(v) { root.setNum("lcdPage", ["lcd", "page"], Number(v)) }
+                }
+
+                SegmentedRow {
+                  rowKey: "lcdIsland"
+                  label: strings.t("screen.island")
+                  value: String(root.lcdIsland)
+                  options: [
+                    { value: "0", label: "1" },
+                    { value: "1", label: "2" },
+                    { value: "2", label: "3" }
+                  ]
+                  onPicked: function(v) { root.setNum("lcdIsland", ["lcd", "island"], Number(v)) }
+                }
               }
 
-              DropdownRow {
-                id: logoModeRow
-                visible: root.showLogo && root.logoOn
-                rowKey: "logoMode"
-                label: strings.t("logo.mode")
-                value: String(root.logoMode)
-                options: root.logoOptions
-                onPicked: function(v) { root.setNum("logoMode", ["logo", "mode"], Number(v)) }
+              Column {
+                width: parent.width
+                spacing: Commons.Style.space(6)
+
+                PanelSeparator { foreground: root.foreground }
+
+                SectionTitle { text: strings.t("section.screenTheme") }
+
+                Button {
+                  x: root.rowInset
+                  width: parent.width - root.rowInset * 2
+                  text: strings.t("screen.syncCat")
+                  enabled: !root.lcdBusy
+                  bordered: true
+                  foreground: root.foreground
+                  background: root.background
+                  accent: root.accent
+                  fontFamily: root.fontFamily
+                  onClicked: root.runLcdAction("sync-cat")
+                }
+
+                Row {
+                  x: root.rowInset
+                  width: parent.width - root.rowInset * 2
+                  spacing: Commons.Style.spacing.sm
+
+                  Button {
+                    width: Math.floor((parent.width - parent.spacing) / 2)
+                    text: strings.t("screen.syncClock")
+                    enabled: !root.lcdBusy
+                    bordered: true
+                    foreground: root.foreground
+                    background: root.background
+                    accent: root.accent
+                    fontFamily: root.fontFamily
+                    onClicked: root.runLcdAction("sync-clock")
+                  }
+
+                  Button {
+                    width: parent.width - Math.floor((parent.width - parent.spacing) / 2) - parent.spacing
+                    text: strings.t("screen.restoreCat")
+                    enabled: !root.lcdBusy
+                    bordered: true
+                    foreground: root.foreground
+                    background: root.background
+                    accent: root.accent
+                    fontFamily: root.fontFamily
+                    onClicked: root.runLcdAction("restore-stock")
+                  }
+                }
               }
 
-              SliderRow {
-                visible: root.showLogo && root.logoOn
-                rowKey: "logoBrightness"
-                label: strings.t("logo.brightness")
-                value: root.logoBrightness
-                onCommitted: function(v) { root.setNum("logoBrightness", ["logo", "brightness"], v) }
+              Column {
+                width: parent.width
+                spacing: Commons.Style.space(6)
+
+                PanelSeparator { foreground: root.foreground }
+
+                SectionTitle { text: strings.t("section.screenMedia") }
+
+                SegmentedRow {
+                  rowKey: "uploadSlot"
+                  label: strings.t("screen.slot")
+                  value: String(root.uploadSlot)
+                  options: [
+                    { value: "0", label: "Slot 1" },
+                    { value: "1", label: "Slot 2" }
+                  ]
+                  onPicked: function(v) { root.uploadSlot = Number(v) }
+                }
+
+                Button {
+                  x: root.rowInset
+                  width: parent.width - root.rowInset * 2
+                  text: strings.t("screen.uploadMedia")
+                  enabled: !root.lcdBusy
+                  bordered: true
+                  foreground: root.foreground
+                  background: root.background
+                  accent: root.accent
+                  fontFamily: root.fontFamily
+                  onClicked: root.pickAndUploadMedia()
+                }
               }
 
-              SwitchRow {
-                visible: root.showSide
-                rowKey: "sideOn"
-                label: strings.t("side.enable")
-                checked: root.sideOn
-                onActivated: root.setBool("sideOn", ["side", "on"], ["side", "off"], !root.sideOn)
-              }
-
-              DropdownRow {
-                id: sideModeRow
-                visible: root.showSide && root.sideOn
-                rowKey: "sideMode"
-                label: strings.t("side.mode")
-                value: String(root.sideMode)
-                options: root.sideOptions
-                onPicked: function(v) { root.setNum("sideMode", ["side", "mode"], Number(v)) }
-              }
-
-              SliderRow {
-                visible: root.showSide && root.sideOn
-                rowKey: "sideBrightness"
-                label: strings.t("side.brightness")
-                value: root.sideBrightness
-                onCommitted: function(v) { root.setNum("sideBrightness", ["side", "brightness"], v) }
-              }
-
-              SwitchRow {
-                visible: root.hasExtended
-                rowKey: "pickupOn"
-                label: strings.t("pickup.enable")
-                checked: root.pickupOn
-                onActivated: root.setBool("pickupOn", ["pickup", "on"], ["pickup", "off"], !root.pickupOn)
-              }
-
-              SwitchRow {
-                visible: root.hasMatrix
-                rowKey: "matrixOn"
-                label: strings.t("matrix.enable")
-                checked: root.matrixOn
-                onActivated: root.setBool("matrixOn", ["matrix", "on"], ["matrix", "off"], !root.matrixOn)
-              }
-
-              SegmentedRow {
-                visible: root.hasMatrix && root.matrixOn
-                rowKey: "matrixMode"
-                label: strings.t("matrix.mode")
-                value: String(root.matrixMode)
-                options: [
-                  { value: "0", label: "Type" },
-                  { value: "1", label: "Meteor" },
-                  { value: "2", label: "Code" }
-                ]
-                onPicked: function(v) { root.setNum("matrixMode", ["matrix", "mode"], Number(v)) }
-              }
-
-              SliderRow {
-                visible: root.hasMatrix && root.matrixOn
-                rowKey: "matrixBrightness"
-                label: strings.t("matrix.brightness")
-                value: root.matrixBrightness
-                onCommitted: function(v) { root.setNum("matrixBrightness", ["matrix", "brightness"], v) }
+              Txt {
+                visible: root.lcdStatus !== ""
+                x: root.rowInset
+                width: parent.width - root.rowInset * 2
+                wrapMode: Text.WordWrap
+                elide: Text.ElideNone
+                text: root.lcdStatus
+                color: root.lcdBusy ? root.accent : root.dim
+                font.pixelSize: Commons.Style.font.caption
               }
             }
 
-            // ---- Keyboard & Modes ------------------------------------------
+            // ==== PAGE 4: KEYBOARD & MODES ==================================
             Column {
+              visible: root.activeTab === "modes"
               width: parent.width
               spacing: Commons.Style.space(2)
 
@@ -1084,71 +1666,6 @@ Panel {
                 value: root.sleepKeyFor(root.sleepSec)
                 options: root.sleepOptions
                 onPicked: function(v) { root.setNum("sleepSec", ["sleep"], Number(v)) }
-              }
-            }
-
-            // ---- LCD Screen & Tapping Cat ----------------------------------
-            Column {
-              visible: root.hasExtended
-              width: parent.width
-              spacing: Commons.Style.space(6)
-
-              PanelSeparator { foreground: root.foreground }
-
-              SectionTitle { text: strings.t("section.screen") }
-
-              Button {
-                x: root.rowInset
-                width: parent.width - root.rowInset * 2
-                text: strings.t("screen.syncCat")
-                enabled: !root.lcdBusy
-                bordered: true
-                foreground: root.foreground
-                background: root.background
-                accent: root.accent
-                fontFamily: root.fontFamily
-                onClicked: root.runLcdAction("sync-cat")
-              }
-
-              Row {
-                x: root.rowInset
-                width: parent.width - root.rowInset * 2
-                spacing: Commons.Style.spacing.sm
-
-                Button {
-                  width: Math.floor((parent.width - parent.spacing) / 2)
-                  text: strings.t("screen.syncClock")
-                  enabled: !root.lcdBusy
-                  bordered: true
-                  foreground: root.foreground
-                  background: root.background
-                  accent: root.accent
-                  fontFamily: root.fontFamily
-                  onClicked: root.runLcdAction("sync-clock")
-                }
-
-                Button {
-                  width: parent.width - Math.floor((parent.width - parent.spacing) / 2) - parent.spacing
-                  text: strings.t("screen.restoreCat")
-                  enabled: !root.lcdBusy
-                  bordered: true
-                  foreground: root.foreground
-                  background: root.background
-                  accent: root.accent
-                  fontFamily: root.fontFamily
-                  onClicked: root.runLcdAction("restore-stock")
-                }
-              }
-
-              Txt {
-                visible: root.lcdStatus !== ""
-                x: root.rowInset
-                width: parent.width - root.rowInset * 2
-                wrapMode: Text.WordWrap
-                elide: Text.ElideNone
-                text: root.lcdStatus
-                color: root.lcdBusy ? root.accent : root.dim
-                font.pixelSize: Commons.Style.font.caption
               }
             }
           }

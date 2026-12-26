@@ -520,44 +520,43 @@ class QKLcdDevice:
         work[29], work[30], work[31] = icon_rgb
         self.write_work_area(work)
 
-    def flash_typing_subject(self, igm_data: bytes) -> dict[str, Any]:
-        # Disassembly of screen_app.bin (0x10035976 / 0x100359c6) confirms the
-        # typing-cat IGM pack lives at 0xB20000 (slot 2, 3 MB):
-        #   - 0xAA 0x18 (slot=2) erases the full 3 MB (0x300000) at 0xB20000
-        #     synchronously before sending its HID reply
-        #   - 0xAA 0x19 (slot=2) writes 56-byte chunks to 0xB20000 + addr
-        #     (matches qkcfg.com writeLcd19PayloadFast OUT-only burst streaming)
+    def flash_slot(self, payload: bytes, slot: int = 2) -> dict[str, Any]:
+        # Disassembly of screen_app.bin confirms the 3 MB SPI flash slots:
+        #   slot 0 = 0x520000 (Custom GIF/Image 1)
+        #   slot 1 = 0x820000 (Custom GIF/Image 2)
+        #   slot 2 = 0xB20000 (Typing Cat IGM pack)
+        #   - 0xAA 0x18 (slot) erases the 3 MB slot synchronously before replying
+        #   - 0xAA 0x19 (slot) writes 56-byte chunks via OUT-only burst streaming
         self.drain_in()
         p_enter = bytearray(65)
         p_enter[1], p_enter[2], p_enter[6] = 0xAA, 27, 56
         self.send_pkt(p_enter, timeout=3.0, expect_cmd=27)
 
         t_erase0 = time.monotonic()
-        blocks = max(1, math.ceil(len(igm_data) / 65536))
+        blocks = max(1, math.ceil(len(payload) / 65536))
         p_erase = bytearray(65)
-        p_erase[1], p_erase[2], p_erase[6], p_erase[7], p_erase[9] = 0xAA, 24, 56, 2, blocks & 0xFF
+        p_erase[1], p_erase[2], p_erase[6], p_erase[7], p_erase[9] = 0xAA, 24, 56, slot & 0xFF, blocks & 0xFF
         r_erase = self.send_pkt(p_erase, timeout=30.0, expect_cmd=24)
         erase_sec = time.monotonic() - t_erase0
         if len(r_erase) > 7 and r_erase[7] == 0x0F:
-            raise RuntimeError(f"LCD 0x18 slot-2 erase rejected: {r_erase[:10]}")
-        # If firmware replied asynchronously (<1s), wait for 3 MB SPI erase to finish
+            raise RuntimeError(f"LCD 0x18 slot-{slot} erase rejected: {r_erase[:10]}")
         if erase_sec < 1.0:
-            time.sleep(18.0)
+            time.sleep(max(4.0, min(18.0, blocks * 0.65)))
 
         t_wr0 = time.monotonic()
         addr = 0
-        total = len(igm_data)
+        total = len(payload)
         last_off = ((total - 1) // 56) * 56 if total > 0 else 0
         first_resp = None
         last_resp = None
         p_wr = bytearray(65)
         p_wr[1] = 0xAA
         p_wr[2] = 25
-        p_wr[7] = 2
+        p_wr[7] = slot & 0xFF
         pkt_idx = 0
 
         for off in range(0, total, 56):
-            chunk = igm_data[off : off + 56]
+            chunk = payload[off : off + 56]
             ln = len(chunk)
             p_wr[3] = addr & 0xFF
             p_wr[4] = (addr >> 8) & 0xFF
@@ -570,13 +569,13 @@ class QKLcdDevice:
             if off == 0:
                 resp = self.send_pkt(p_wr, timeout=20.0, expect_cmd=25)
                 if len(resp) > 7 and resp[7] == 0x0F:
-                    raise RuntimeError(f"LCD 0x19 slot-2 write rejected at addr 0x{addr:x}: {resp[:10]}")
+                    raise RuntimeError(f"LCD 0x19 slot-{slot} write rejected at addr 0x{addr:x}: {resp[:10]}")
                 first_resp = resp[:10]
             elif off == last_off:
                 self.drain_in()
                 resp = self.send_pkt(p_wr, timeout=10.0, expect_cmd=25)
                 if len(resp) > 7 and resp[7] == 0x0F:
-                    raise RuntimeError(f"LCD 0x19 slot-2 write rejected at addr 0x{addr:x}: {resp[:10]}")
+                    raise RuntimeError(f"LCD 0x19 slot-{slot} write rejected at addr 0x{addr:x}: {resp[:10]}")
                 last_resp = resp[:10]
             else:
                 os.write(self.fd, p_wr)
@@ -601,6 +600,64 @@ class QKLcdDevice:
             "erase_sec": round(erase_sec, 2),
             "write_sec": round(write_sec, 2),
         }
+
+    def flash_typing_subject(self, igm_data: bytes) -> dict[str, Any]:
+        return self.flash_slot(igm_data, slot=2)
+
+    def register_custom_slot(self, slot: int, payload_size: int, is_gif: bool, fps: int = 2) -> None:
+        work = list(self.read_work_area())
+        while len(work) < 56:
+            work.append(0)
+        work[0] = 0
+        work[1] = 2
+        u = 3 + 5 * (1 if slot else 0)
+        work[u] = 0
+        work[u + 1] = 1 if is_gif else 0
+        work[u + 2] = payload_size & 0xFF
+        work[u + 3] = (payload_size >> 8) & 0xFF
+        work[u + 4] = (payload_size >> 16) & 0xFF
+        sz0 = work[5] | (work[6] << 8) | (work[7] << 16)
+        sz1 = work[10] | (work[11] << 8) | (work[12] << 16)
+        blk0 = math.ceil(sz0 / 65536) if sz0 > 0 else 0
+        blk1 = math.ceil(sz1 / 65536) if sz1 > 0 else 0
+        work[2] = min(255, max(1, blk0 + blk1))
+        fps_clamped = max(0, min(4, int(fps)))
+        work[32] = fps_clamped
+        work[33] = fps_clamped
+        self.write_work_area(work)
+
+
+def encode_media_for_lcd(media_path: str, width: int = 172, height: int = 320, max_bytes: int = 2_900_000) -> tuple[bytes, int]:
+    """Encode a local PNG/JPG/WEBP/GIF into QK100 Mk2 LVGL RGB565 frames (172x320)."""
+    from PIL import Image, ImageOps, ImageSequence
+
+    if not os.path.isfile(media_path):
+        raise FileNotFoundError(f"Media file not found: {media_path}")
+    im = Image.open(media_path)
+    raw_frames = [f.convert("RGB") for f in ImageSequence.Iterator(im)]
+    if not raw_frames:
+        raise ValueError("Image contains no readable frames")
+
+    frame_bytes = 4 + width * height * 2
+    max_frames = max(1, max_bytes // frame_bytes)
+    if len(raw_frames) > max_frames:
+        step = len(raw_frames) / max_frames
+        raw_frames = [raw_frames[int(i * step)] for i in range(max_frames)]
+
+    hdr = struct.pack("<I", (height << 21) | (width << 10) | 4)
+    chunks: list[bytes] = []
+    for fr in raw_frames:
+        fitted = ImageOps.fit(fr, (width, height), method=Image.Resampling.LANCZOS)
+        rgb = fitted.tobytes()
+        out = bytearray(width * height * 2)
+        j = 0
+        for i in range(0, len(rgb), 3):
+            v = ((rgb[i] & 0xF8) << 8) | ((rgb[i + 1] & 0xFC) << 3) | (rgb[i + 2] >> 3)
+            out[j] = (v >> 8) & 0xFF
+            out[j + 1] = v & 0xFF
+            j += 2
+        chunks.append(hdr + bytes(out))
+    return b"".join(chunks), len(raw_frames)
 
 
 def open_lcd_device(wait_sec: float = 8.0, safe_page0: bool = False) -> QKLcdDevice:
@@ -666,6 +723,43 @@ def main() -> int:
                 pass
             res = {"ok": True, "action": "restore-stock"}
             print(json.dumps(res) if json_mode else "Restored stock tapping cat & LCD colors")
+            return 0
+
+        if action == "upload-media":
+            slot = 0
+            fps = 2
+            media_path = ""
+            i = 1
+            while i < len(argv):
+                if argv[i] == "--slot" and i + 1 < len(argv):
+                    slot = 1 if int(argv[i + 1]) == 1 else 0
+                    i += 2
+                elif argv[i] == "--fps" and i + 1 < len(argv):
+                    fps = max(0, min(4, int(argv[i + 1])))
+                    i += 2
+                else:
+                    media_path = os.path.expanduser(argv[i])
+                    i += 1
+            if not media_path:
+                raise ValueError("Usage: upload-media <path> [--slot 0|1] [--fps 0..4]")
+            payload, nframes = encode_media_for_lcd(media_path)
+            with open_lcd_device(safe_page0=True) as lcd:
+                lcd.register_custom_slot(slot, len(payload), is_gif=(nframes > 1), fps=fps)
+                flash_info = lcd.flash_slot(payload, slot=slot)
+            try:
+                kb_set_lcd_usb(False)
+            except Exception:
+                pass
+            res = {
+                "ok": True,
+                "action": "upload-media",
+                "slot": slot,
+                "frames": nframes,
+                "bytes": len(payload),
+                "erase_sec": flash_info["erase_sec"],
+                "write_sec": flash_info["write_sec"],
+            }
+            print(json.dumps(res) if json_mode else f"Uploaded {nframes} frame(s) ({len(payload)} bytes) to LCD slot {slot}")
             return 0
 
         if action == "sync-cat":

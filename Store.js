@@ -40,6 +40,9 @@ var state = {
   matrixOn: false,
   matrixMode: 2,
   matrixBrightness: 15,
+  matrixColor: "#ff0000",
+  lcdPage: 0,
+  lcdIsland: 0,
   nkro: true,
   macMode: false,
   winLock: false,
@@ -79,6 +82,9 @@ var FIELD_MAP = [
   ["matrix_on", "matrixOn", "bool"],
   ["matrix_mode", "matrixMode", "num"],
   ["matrix_brightness", "matrixBrightness", "num"],
+  ["matrix_color", "matrixColor", "str"],
+  ["lcd_page", "lcdPage", "num"],
+  ["lcd_island", "lcdIsland", "num"],
   ["nkro", "nkro", "bool"],
   ["mac_mode", "macMode", "bool"],
   ["win_lock", "winLock", "bool"],
@@ -92,7 +98,7 @@ var FIELD_MAP = [
 function cmdSlot(args) {
   if (!args || args.length === 0) return ""
   if (args[0] === "status") return "status"
-  if (args[0] === "light" || args[0] === "logo" || args[0] === "side" || args[0] === "matrix" || args[0] === "pickup") {
+  if (args[0] === "light" || args[0] === "logo" || args[0] === "side" || args[0] === "matrix" || args[0] === "pickup" || args[0] === "lcd") {
     var sub = args.length > 1 ? args[1] : ""
     if (sub === "on" || sub === "off") return args[0] + "_on"
     return args[0] + "_" + sub
